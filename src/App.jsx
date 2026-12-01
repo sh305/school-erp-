@@ -1973,34 +1973,9 @@ function TeacherProfileFormFields({
   setPhotoFile,
   idProofFile,
   setIdProofFile,
-  accounts = null,
 }) {
   return (
     <div className="erp-form-grid">
-      {accounts && (
-        <label>
-          Link login account (optional)
-          <select
-            value={values.linkedAccountId || ""}
-            onChange={(event) => {
-              const selectedId = event.target.value;
-              const matched = accounts.find((acc) => acc.id === selectedId);
-              setValues((current) => ({
-                ...current,
-                linkedAccountId: selectedId,
-                name: current.name || matched?.displayName || "",
-              }));
-            }}
-          >
-            <option value="">Create without login link (or match by email)</option>
-            {accounts.filter((acc) => acc.role !== "Student" && acc.role !== "SuperAdmin").map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.displayName} ({acc.username} · {acc.role})
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
       <label>
         Name
         <input
@@ -2030,16 +2005,12 @@ function TeacherProfileFormFields({
       </label>
       <label>
         Gender
-        <select
-          required
-          value={values.gender}
-          onChange={(event) => setValues((current) => ({ ...current, gender: event.target.value }))}
-        >
-          <option value="">Select gender</option>
-          <option value="Male">Male</option>
-          <option value="Female">Female</option>
-          <option value="Other">Other</option>
-        </select>
+        <Autocomplete
+          options={["Male", "Female", "Other"]}
+          value={values.gender || null}
+          onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
+          renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
+        />
       </label>
       <label>
         Email ID
@@ -2051,31 +2022,18 @@ function TeacherProfileFormFields({
           placeholder="name@school.edu.in"
         />
       </label>
-      <label className="setup-field-wide">
-        Address
-        <textarea
-          required
-          value={values.address}
-          onChange={(event) => setValues((current) => ({ ...current, address: event.target.value }))}
-          placeholder="Enter full residential address"
-        />
-      </label>
       <label>
         Select ID Proof
-        <select
-          required
-          value={values.idProofType}
-          onChange={(event) => setValues((current) => ({
+        <Autocomplete
+          options={ID_PROOF_TYPES}
+          value={values.idProofType || null}
+          onChange={(_, nextValue) => setValues((current) => ({
             ...current,
-            idProofType: event.target.value,
+            idProofType: nextValue || "",
             idProofNumber: "",
           }))}
-        >
-          <option value="">Select ID proof</option>
-          {ID_PROOF_TYPES.map((type) => (
-            <option key={type} value={type}>{type}</option>
-          ))}
-        </select>
+          renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select ID proof" />}
+        />
       </label>
       {values.idProofType && (
         <label>
@@ -2088,6 +2046,15 @@ function TeacherProfileFormFields({
           />
         </label>
       )}
+      <label className="setup-field-wide">
+        Address
+        <textarea
+          required
+          value={values.address}
+          onChange={(event) => setValues((current) => ({ ...current, address: event.target.value }))}
+          placeholder="Enter full residential address"
+        />
+      </label>
       <label className="setup-file-field">
         Upload ID Proof (Image or PDF)
         <input
@@ -2114,7 +2081,6 @@ function TeacherProfileFormFields({
 
 function StaffProfilesPage({ activeBranch, onContextChanged }) {
   const emptyForm = {
-    linkedAccountId: "",
     name: "",
     fatherName: "",
     motherName: "",
@@ -2125,7 +2091,6 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
     idProofNumber: "",
   };
   const [profiles, setProfiles] = useState([]);
-  const [accounts, setAccounts] = useState([]);
   const [values, setValues] = useState(emptyForm);
   const [photoFile, setPhotoFile] = useState(null);
   const [idProofFile, setIdProofFile] = useState(null);
@@ -2139,12 +2104,8 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
     setLoading(true);
     setError("");
     try {
-      const [profileList, accountList] = await Promise.all([
-        apiFetch("/api/hrms/profiles").then(readApiResponse),
-        apiFetch("/api/auth/accounts").then(readApiResponse).catch(() => []),
-      ]);
+      const profileList = await apiFetch("/api/hrms/profiles").then(readApiResponse);
       setProfiles(Array.isArray(profileList) ? profileList : []);
-      setAccounts(Array.isArray(accountList) ? accountList : []);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -2158,8 +2119,8 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
 
   async function submitStaff(event) {
     event.preventDefault();
-    if (!photoFile || !idProofFile) {
-      setError("Please upload both Photo and ID Proof document.");
+    if (!values.gender || !values.idProofType || !photoFile || !idProofFile) {
+      setError("Please select Gender, ID Proof, and upload both Photo and ID Proof document.");
       return;
     }
     setSaving(true);
@@ -2218,7 +2179,6 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
             setPhotoFile={setPhotoFile}
             idProofFile={idProofFile}
             setIdProofFile={setIdProofFile}
-            accounts={accounts}
           />
           <div className="record-form-actions">
             <button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button>
@@ -2458,14 +2418,13 @@ function StaffAttendanceHistoryPage({ activeBranch }) {
       <form className="panel rbac-filter-panel history-filter-panel" onSubmit={handleSearch}>
         <label>
           Employee
-          <select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
-            <option value="">All employees</option>
-            {employees.filter((emp) => !emp.accountId.startsWith("emp:")).map((emp) => (
-              <option key={emp.accountId} value={emp.accountId}>
-                {emp.displayName} ({emp.role}{emp.branchCode ? ` · ${emp.branchCode}` : ""})
-              </option>
-            ))}
-          </select>
+          <Autocomplete
+            options={employees.filter((emp) => !emp.accountId.startsWith("emp:"))}
+            getOptionLabel={(option) => `${option.displayName} (${option.role}${option.branchCode ? ` · ${option.branchCode}` : ""})`}
+            value={employees.find((emp) => emp.accountId === accountId) || null}
+            onChange={(_, nextOption) => setAccountId(nextOption ? nextOption.accountId : "")}
+            renderInput={(params) => <TextField {...params} size="small" placeholder="All employees (search...)" />}
+          />
         </label>
         <label>
           From date
@@ -3164,8 +3123,8 @@ function TeacherCreateProfileView({ account }) {
 
   async function submitRequest(event) {
     event.preventDefault();
-    if (!photoFile || !idProofFile) {
-      setError("Please upload both your Photo and ID Proof document.");
+    if (!values.gender || !values.idProofType || !photoFile || !idProofFile) {
+      setError("Please select Gender, ID Proof, and upload both your Photo and ID Proof document.");
       return;
     }
     setSaving(true);

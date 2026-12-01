@@ -210,15 +210,21 @@ tbody tr:last-child td { border-bottom: 0; }
 .erp-record-form .panel-heading { align-items: center; margin-bottom: 15px; }
 .erp-form-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
 .erp-form-grid label { display: flex; flex-direction: column; gap: 6px; color: #67766c; font-size: 9px; font-weight: 600; }
-.erp-form-grid label > input { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #e4e9e3; border-radius: 5px; background: white; color: #43564a; font-size: 10px; outline: none; }
-.erp-form-grid label > input:focus { border-color: #91aa91; box-shadow: 0 0 0 2px #e4eee3; }
-.erp-form-grid .MuiAutocomplete-root { width: 100%; }
-.erp-form-grid .MuiOutlinedInput-root { min-height: 34px; padding: 0 8px; border-radius: 5px; background: white; color: #43564a; font: 10px "DM Sans", sans-serif; }
-.erp-form-grid .MuiOutlinedInput-notchedOutline { border-color: #e4e9e3; }
-.erp-form-grid .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline { border-color: #cbd6ca; }
-.erp-form-grid .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline { border-color: #91aa91; border-width: 1px; }
-.erp-form-grid .MuiAutocomplete-input { padding: 8px 2px !important; }
-.erp-form-grid .MuiAutocomplete-endAdornment button { color: #8b9891; }
+.erp-form-grid label > input, .erp-form-grid label > textarea, .erp-form-grid label > select { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #e4e9e3; border-radius: 5px; background: white; color: #43564a; font: 10px "DM Sans", sans-serif; outline: none; }
+.erp-form-grid label > textarea { min-height: 68px; resize: vertical; }
+.erp-form-grid label > input:focus, .erp-form-grid label > textarea:focus, .erp-form-grid label > select:focus { border-color: #91aa91; box-shadow: 0 0 0 2px #e4eee3; background: white; }
+.erp-form-grid .MuiAutocomplete-root, .rbac-filter-panel .MuiAutocomplete-root { width: 100%; }
+.erp-form-grid .MuiOutlinedInput-root, .rbac-filter-panel .MuiOutlinedInput-root { min-height: 34px; padding: 0 8px; border-radius: 5px; background: white; color: #43564a; font: 10px "DM Sans", sans-serif; }
+.erp-form-grid .MuiOutlinedInput-notchedOutline, .rbac-filter-panel .MuiOutlinedInput-notchedOutline { border-color: #e4e9e3; }
+.erp-form-grid .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline, .rbac-filter-panel .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline { border-color: #cbd6ca; }
+.erp-form-grid .MuiOutlinedInput-root.Mui-focused, .rbac-filter-panel .MuiOutlinedInput-root.Mui-focused { background: white; box-shadow: 0 0 0 2px #e4eee3; }
+.erp-form-grid .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline, .rbac-filter-panel .MuiOutlinedInput-root.Mui-focused .MuiOutlinedInput-notchedOutline { border-color: #91aa91; border-width: 1px; }
+.erp-form-grid .MuiAutocomplete-input, .rbac-filter-panel .MuiAutocomplete-input { padding: 8px 2px !important; background: transparent !important; color: #43564a !important; box-shadow: none !important; }
+.erp-form-grid .MuiAutocomplete-endAdornment button, .rbac-filter-panel .MuiAutocomplete-endAdornment button { color: #8b9891; background: transparent !important; }
+.MuiAutocomplete-paper { background: #ffffff !important; color: #19342d !important; border: 1px solid #dfe7df; box-shadow: 0 10px 24px #183c3518 !important; font: 11px "DM Sans", sans-serif !important; }
+.MuiAutocomplete-option { background: transparent !important; color: #19342d !important; }
+.MuiAutocomplete-option:hover, .MuiAutocomplete-option.Mui-focused { background: #f1f6f1 !important; color: #19342d !important; }
+.MuiAutocomplete-option[aria-selected="true"] { background: #e6f2e8 !important; color: #1d5745 !important; font-weight: 600; }
 .setup-context-bar { display: flex; align-items: center; gap: 11px; padding: 12px 14px; margin: -5px 0 16px; border: 1px solid #e4ece4; border-radius: 7px; background: #f0f5ef; }
 .setup-context-icon { width: 30px; height: 30px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 7px; color: #668368; background: #e4ede2; }
 .setup-context-bar > div { display: flex; flex-direction: column; gap: 3px; flex: 1; }

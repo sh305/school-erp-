@@ -149,26 +149,9 @@ function MobileProfileForm({
   photoAsset,
   onPickPhotoFile,
   onOpenCamera,
-  accounts = null,
 }) {
   return (
     <>
-      {accounts && accounts.length > 0 && (
-        <>
-          <Text style={styles.inputLabel}>Link login account (optional)</Text>
-          <View style={styles.optionWrap}>
-            <Choice label="Auto / None" active={!values.linkedAccountId} onPress={() => setValues((c) => ({ ...c, linkedAccountId: "" }))} />
-            {accounts.filter((acc) => acc.role !== "Student" && acc.role !== "SuperAdmin").map((acc) => (
-              <Choice
-                key={acc.id}
-                label={acc.displayName}
-                active={values.linkedAccountId === acc.id}
-                onPress={() => setValues((c) => ({ ...c, linkedAccountId: acc.id, name: c.name || acc.displayName }))}
-              />
-            ))}
-          </View>
-        </>
-      )}
       <InputField label="Name" value={values.name} onChangeText={(text) => setValues((c) => ({ ...c, name: text }))} />
       <InputField label="Father Name" value={values.fatherName} onChangeText={(text) => setValues((c) => ({ ...c, fatherName: text }))} />
       <InputField label="Mother Name" value={values.motherName} onChangeText={(text) => setValues((c) => ({ ...c, motherName: text }))} />
@@ -211,7 +194,6 @@ function MobileProfileForm({
 
 function StaffCreateScreen({ onBack }) {
   const emptyValues = {
-    linkedAccountId: "",
     name: "",
     fatherName: "",
     motherName: "",
@@ -224,7 +206,6 @@ function StaffCreateScreen({ onBack }) {
   const [values, setValues] = useState(emptyValues);
   const [proof, setProof] = useState(null);
   const [photoAsset, setPhotoAsset] = useState(null);
-  const [accounts, setAccounts] = useState([]);
   const [profiles, setProfiles] = useState([]);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
@@ -234,11 +215,7 @@ function StaffCreateScreen({ onBack }) {
 
   async function loadAll() {
     try {
-      const [accList, profileList] = await Promise.all([
-        apiRequest("/api/auth/accounts").catch(() => []),
-        apiRequest("/api/hrms/profiles").catch(() => []),
-      ]);
-      setAccounts(Array.isArray(accList) ? accList : []);
+      const profileList = await apiRequest("/api/hrms/profiles").catch(() => []);
       setProfiles(Array.isArray(profileList) ? profileList : []);
     } catch {
       // ignore
@@ -320,7 +297,6 @@ function StaffCreateScreen({ onBack }) {
             photoAsset={photoAsset}
             onPickPhotoFile={pickPhotoFile}
             onOpenCamera={openCamera}
-            accounts={accounts}
           />
           {!!error && <Text style={styles.errorText}>{error}</Text>}
           <PrimaryButton label={saving ? "Creating…" : "Create staff & teacher"} disabled={saving} onPress={createStaff} />
