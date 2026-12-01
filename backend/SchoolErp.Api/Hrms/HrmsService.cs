@@ -1,0 +1,791 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Attributes;
+using MongoDB.Driver;
+using MongoDB.Driver.GridFS;
+
+public sealed record HrmsResult<T>(T? Value, int StatusCode, string? Message = null);
+
+public interface IHrmsService
+{
+    Task<GeofenceResponse?> GetGeofenceAsync(CancellationToken cancellationToken);
+    Task<GeofenceResponse> SaveGeofenceAsync(GeofenceRequest request, CancellationToken cancellationToken);
+    Task<AttendancePolicyResponse> GetPolicyAsync(CancellationToken cancellationToken);
+    Task<AttendancePolicyResponse?> SavePolicyAsync(AttendancePolicyRequest request, CancellationToken cancellationToken);
+    Task<TeacherProfileResponse?> GetProfileAsync(string accountId, CancellationToken cancellationToken);
+    Task<IReadOnlyList<TeacherProfileResponse>> GetPendingProfilesAsync(CancellationToken cancellationToken);
+    Task<HrmsResult<TeacherProfileResponse>> SubmitProfileAsync(
+        string accountId,
+        string name,
+        string fatherName,
+        string motherName,
+        string email,
+        string address,
+        IFormFile photo,
+        IFormFile idProof,
+        CancellationToken cancellationToken);
+    Task<TeacherProfileResponse?> ReviewProfileAsync(
+        string accountId,
+        string reviewerId,
+        ReviewDecisionRequest request,
+        CancellationToken cancellationToken);
+    Task<HrmsFile?> GetProfileFileAsync(
+        string fileId,
+        string requesterId,
+        bool isAdministrator,
+        CancellationToken cancellationToken);
+    Task<HrmsResult<AttendanceResponse>> CheckInAsync(
+        string accountId,
+        string teacherName,
+        double latitude,
+        double longitude,
+        IFormFile photo,
+        CancellationToken cancellationToken);
+    Task<HrmsResult<AttendanceResponse>> CheckOutAsync(
+        string accountId,
+        double latitude,
+        double longitude,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<AttendanceResponse>> GetAttendanceAsync(
+        string? accountId,
+        string? fromDate,
+        string? toDate,
+        CancellationToken cancellationToken);
+    Task<HrmsResult<LeaveResponse>> CreateLeaveAsync(
+        string accountId,
+        string teacherName,
+        CreateLeaveRequest request,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<LeaveResponse>> GetLeavesAsync(string? accountId, CancellationToken cancellationToken);
+    Task<LeaveResponse?> ReviewLeaveAsync(
+        string leaveId,
+        ReviewDecisionRequest request,
+        CancellationToken cancellationToken);
+    Task<HrmsResult<DoubtResponse>> CreateDoubtAsync(
+        string accountId,
+        string studentName,
+        string grade,
+        string section,
+        CreateDoubtRequest request,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<DoubtResponse>> GetDoubtsAsync(
+        string? studentAccountId,
+        string? grade,
+        string? section,
+        CancellationToken cancellationToken);
+    Task<DoubtResponse?> ReplyToDoubtAsync(
+        string doubtId,
+        string teacherAccountId,
+        string? grade,
+        string? section,
+        ReplyDoubtRequest request,
+        CancellationToken cancellationToken);
+    Task<PayrollSummaryResponse?> GetPayrollSummaryAsync(
+        string month,
+        string accountId,
+        decimal monthlySalary,
+        CancellationToken cancellationToken);
+    Task<IReadOnlyList<SchoolNotificationResponse>> GetNotificationsAsync(CancellationToken cancellationToken);
+    Task<bool> MarkNotificationReadAsync(string notificationId, CancellationToken cancellationToken);
+}
+
+public sealed class HrmsService(IMongoDatabase database) : IHrmsService
+{
+    private const long MaximumDocumentBytes = 10 * 1024 * 1024;
+    private static readonly TimeSpan IndiaOffset = TimeSpan.FromMinutes(330);
+    private readonly IMongoCollection<SchoolGeofence> _geofences = database.GetCollection<SchoolGeofence>("schoolGeofences");
+    private readonly IMongoCollection<SchoolAttendancePolicy> _policies = database.GetCollection<SchoolAttendancePolicy>("schoolAttendancePolicies");
+    private readonly IMongoCollection<TeacherProfile> _profiles = database.GetCollection<TeacherProfile>("teacherProfiles");
+    private readonly IMongoCollection<TeacherAttendance> _attendance = database.GetCollection<TeacherAttendance>("teacherAttendance");
+    private readonly IMongoCollection<TeacherLeave> _leaves = database.GetCollection<TeacherLeave>("teacherLeaves");
+    private readonly IMongoCollection<StudentDoubt> _doubts = database.GetCollection<StudentDoubt>("studentDoubts");
+    private readonly IMongoCollection<SchoolNotification> _notifications = database.GetCollection<SchoolNotification>("schoolNotifications");
+    private readonly IMongoCollection<AuthAccount> _accounts = database.GetCollection<AuthAccount>("accounts");
+    private readonly GridFSBucket _documents = new(database, new GridFSBucketOptions { BucketName = "teacherDocuments" });
+    private readonly GridFSBucket _attendancePhotos = new(database, new GridFSBucketOptions { BucketName = "attendancePhotos" });
+
+    public async Task<GeofenceResponse?> GetGeofenceAsync(CancellationToken cancellationToken)
+    {
+        var geofence = await _geofences.Find(item => item.Id == "school").FirstOrDefaultAsync(cancellationToken);
+        return geofence is null ? null : ToResponse(geofence);
+    }
+
+    public async Task<GeofenceResponse> SaveGeofenceAsync(GeofenceRequest request, CancellationToken cancellationToken)
+    {
+        var geofence = new SchoolGeofence
+        {
+            Latitude = request.Latitude,
+            Longitude = request.Longitude,
+            RadiusMeters = request.RadiusMeters,
+            Enabled = true,
+            UpdatedAtUtc = DateTime.UtcNow
+        };
+        await _geofences.ReplaceOneAsync(
+            item => item.Id == "school",
+            geofence,
+            new ReplaceOptions { IsUpsert = true },
+            cancellationToken);
+        return ToResponse(geofence);
+    }
+
+    public async Task<AttendancePolicyResponse> GetPolicyAsync(CancellationToken cancellationToken)
+    {
+        var policy = await _policies.Find(item => item.Id == "school").FirstOrDefaultAsync(cancellationToken);
+        return new AttendancePolicyResponse(policy?.SchoolStartTime ?? "08:00", policy?.GraceMinutes ?? 10);
+    }
+
+    public async Task<AttendancePolicyResponse?> SavePolicyAsync(
+        AttendancePolicyRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!TimeOnly.TryParseExact(request.SchoolStartTime, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
+            request.GraceMinutes is < 0 or > 180)
+        {
+            return null;
+        }
+        var policy = new SchoolAttendancePolicy
+        {
+            SchoolStartTime = request.SchoolStartTime,
+            GraceMinutes = request.GraceMinutes
+        };
+        await _policies.ReplaceOneAsync(
+            item => item.Id == "school",
+            policy,
+            new ReplaceOptions { IsUpsert = true },
+            cancellationToken);
+        return new AttendancePolicyResponse(policy.SchoolStartTime, policy.GraceMinutes);
+    }
+
+    public async Task<TeacherProfileResponse?> GetProfileAsync(string accountId, CancellationToken cancellationToken)
+    {
+        var profile = await _profiles.Find(item => item.AccountId == accountId).FirstOrDefaultAsync(cancellationToken);
+        return profile is null ? null : ToResponse(profile);
+    }
+
+    public async Task<IReadOnlyList<TeacherProfileResponse>> GetPendingProfilesAsync(CancellationToken cancellationToken)
+    {
+        var profiles = await _profiles.Find(item => item.Status == "Pending")
+            .SortByDescending(item => item.SubmittedAtUtc)
+            .Limit(300)
+            .ToListAsync(cancellationToken);
+        return profiles.Select(ToResponse).ToArray();
+    }
+
+    public async Task<HrmsResult<TeacherProfileResponse>> SubmitProfileAsync(
+        string accountId,
+        string name,
+        string fatherName,
+        string motherName,
+        string email,
+        string address,
+        IFormFile photo,
+        IFormFile idProof,
+        CancellationToken cancellationToken)
+    {
+        if (new[] { name, fatherName, motherName, email, address }.Any(string.IsNullOrWhiteSpace) ||
+            name.Length > 120 || fatherName.Length > 120 || motherName.Length > 120 ||
+            email.Length > 254 || address.Length > 1000 ||
+            !email.Contains('@', StringComparison.Ordinal) ||
+            !IsAllowedFile(photo, true) ||
+            !IsAllowedFile(idProof, false))
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Enter valid profile details and attach a JPEG/PNG photo plus an image or PDF ID proof (maximum 10 MB each).");
+        }
+
+        var existing = await _profiles.Find(item => item.AccountId == accountId).FirstOrDefaultAsync(cancellationToken);
+        if (existing?.Status == "Pending")
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status409Conflict,
+                "Your profile is already waiting for principal review.");
+        }
+
+        var photoId = await StoreFileAsync(photo, "teacher-photo", cancellationToken);
+        string? proofId = null;
+        var profileSaved = false;
+        try
+        {
+            proofId = await StoreFileAsync(idProof, "teacher-id-proof", cancellationToken);
+            var profile = new TeacherProfile
+            {
+                AccountId = accountId,
+                Name = name.Trim(),
+                FatherName = fatherName.Trim(),
+                MotherName = motherName.Trim(),
+                Email = email.Trim(),
+                Address = address.Trim(),
+                Status = "Pending",
+                PhotoFileId = photoId,
+                IdProofFileId = proofId,
+                SubmittedAtUtc = DateTime.UtcNow
+            };
+            await _profiles.ReplaceOneAsync(
+                item => item.AccountId == accountId,
+                profile,
+                new ReplaceOptions { IsUpsert = true },
+                cancellationToken);
+            profileSaved = true;
+            await AddNotificationAsync(
+                "TeacherProfileSubmitted",
+                $"Teacher profile submitted: {profile.Name}",
+                accountId,
+                cancellationToken);
+            return new HrmsResult<TeacherProfileResponse>(ToResponse(profile), StatusCodes.Status201Created);
+        }
+        finally
+        {
+            if (!profileSaved)
+            {
+                await _documents.DeleteAsync(new ObjectId(photoId), CancellationToken.None);
+                if (proofId is not null)
+                {
+                    await _documents.DeleteAsync(new ObjectId(proofId), CancellationToken.None);
+                }
+            }
+        }
+    }
+
+    public async Task<TeacherProfileResponse?> ReviewProfileAsync(
+        string accountId,
+        string reviewerId,
+        ReviewDecisionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Decision is not ("Approved" or "Rejected") ||
+            request.Note?.Length > 500)
+        {
+            return null;
+        }
+        var profile = await _profiles.Find(item => item.AccountId == accountId && item.Status == "Pending")
+            .FirstOrDefaultAsync(cancellationToken);
+        if (profile is null)
+        {
+            return null;
+        }
+        profile.Status = request.Decision;
+        profile.ReviewNote = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+        profile.ReviewedByAccountId = reviewerId;
+        profile.ReviewedAtUtc = DateTime.UtcNow;
+        await _profiles.ReplaceOneAsync(item => item.AccountId == accountId, profile, cancellationToken: cancellationToken);
+        return ToResponse(profile);
+    }
+
+    public async Task<HrmsFile?> GetProfileFileAsync(
+        string fileId,
+        string requesterId,
+        bool isAdministrator,
+        CancellationToken cancellationToken)
+    {
+        if (!ObjectId.TryParse(fileId, out var objectId))
+        {
+            return null;
+        }
+        var profile = await _profiles.Find(item =>
+                item.PhotoFileId == fileId || item.IdProofFileId == fileId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (profile is null || (!isAdministrator && profile.AccountId != requesterId))
+        {
+            return null;
+        }
+        try
+        {
+            var file = await _documents.OpenDownloadStreamAsync(objectId, cancellationToken: cancellationToken);
+            var contentType = ReadStringMetadata(file.FileInfo.Metadata, "contentType");
+            return new HrmsFile(file, contentType);
+        }
+        catch (GridFSFileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    public async Task<HrmsResult<AttendanceResponse>> CheckInAsync(
+        string accountId,
+        string teacherName,
+        double latitude,
+        double longitude,
+        IFormFile photo,
+        CancellationToken cancellationToken)
+    {
+        if (!IsValidCoordinates(latitude, longitude) || !IsAllowedFile(photo, true))
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status400BadRequest,
+                "Provide valid location coordinates and a JPEG/PNG selfie no larger than 10 MB.");
+        }
+        var profile = await _profiles.Find(item => item.AccountId == accountId && item.Status == "Approved")
+            .FirstOrDefaultAsync(cancellationToken);
+        if (profile is null)
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status403Forbidden,
+                "Principal approval is required before attendance can be marked.");
+        }
+        var fence = await _geofences.Find(item => item.Id == "school" && item.Enabled)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (fence is null)
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict,
+                "The principal has not saved an active school geofence.");
+        }
+        var distance = DistanceMeters(latitude, longitude, fence.Latitude, fence.Longitude);
+        if (distance > fence.RadiusMeters)
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status403Forbidden,
+                $"Attendance is allowed only inside the school boundary ({Math.Round(distance)} m away; radius {fence.RadiusMeters} m).");
+        }
+        var localNow = DateTimeOffset.UtcNow.ToOffset(IndiaOffset);
+        var date = localNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        if (await _attendance.Find(item => item.AccountId == accountId && item.Date == date).AnyAsync(cancellationToken))
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict,
+                "You have already checked in today.");
+        }
+        var policy = await _policies.Find(item => item.Id == "school").FirstOrDefaultAsync(cancellationToken);
+        var lateMinutes = GetLateMinutes(localNow, policy?.SchoolStartTime ?? "08:00", policy?.GraceMinutes ?? 10);
+        var photoId = await StoreFileAsync(photo, "attendance-selfie", cancellationToken, _attendancePhotos);
+        var attendance = new TeacherAttendance
+        {
+            AccountId = accountId,
+            TeacherName = teacherName,
+            Date = date,
+            CheckInAtUtc = localNow.UtcDateTime,
+            LateMinutes = lateMinutes,
+            CheckInDistanceMeters = (int)Math.Round(distance),
+            CheckInPhotoFileId = photoId
+        };
+        try
+        {
+            await _attendance.InsertOneAsync(attendance, cancellationToken: cancellationToken);
+        }
+        catch (MongoWriteException exception) when (exception.WriteError?.Category == ServerErrorCategory.DuplicateKey)
+        {
+            await _attendancePhotos.DeleteAsync(new ObjectId(photoId), cancellationToken);
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict,
+                "You have already checked in today.");
+        }
+        return new HrmsResult<AttendanceResponse>(ToResponse(attendance), StatusCodes.Status201Created);
+    }
+
+    public async Task<HrmsResult<AttendanceResponse>> CheckOutAsync(
+        string accountId,
+        double latitude,
+        double longitude,
+        CancellationToken cancellationToken)
+    {
+        if (!IsValidCoordinates(latitude, longitude))
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status400BadRequest, "Provide valid location coordinates.");
+        }
+        if (await _profiles.Find(item => item.AccountId == accountId && item.Status == "Approved")
+                .FirstOrDefaultAsync(cancellationToken) is null)
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status403Forbidden,
+                "Principal approval is required before attendance can be marked.");
+        }
+        var fence = await _geofences.Find(item => item.Id == "school" && item.Enabled)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (fence is null)
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict, "The school geofence is not active.");
+        }
+        var distance = DistanceMeters(latitude, longitude, fence.Latitude, fence.Longitude);
+        if (distance > fence.RadiusMeters)
+        {
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status403Forbidden,
+                $"Check-out is allowed only inside the school boundary ({Math.Round(distance)} m away).");
+        }
+        var localNow = DateTimeOffset.UtcNow.ToOffset(IndiaOffset);
+        var date = localNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var record = await _attendance.Find(item =>
+                item.AccountId == accountId && item.Date == date && item.CheckOutAtUtc == null)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (record is null)
+        {
+            var checkedIn = await _attendance.Find(item => item.AccountId == accountId && item.Date == date)
+                .AnyAsync(cancellationToken);
+            return new HrmsResult<AttendanceResponse>(null,
+                checkedIn ? StatusCodes.Status409Conflict : StatusCodes.Status404NotFound,
+                checkedIn ? "You have already checked out today." : "Check in before checking out.");
+        }
+        record.CheckOutAtUtc = localNow.UtcDateTime;
+        record.CheckOutDistanceMeters = (int)Math.Round(distance);
+        await _attendance.ReplaceOneAsync(item => item.Id == record.Id, record, cancellationToken: cancellationToken);
+        return new HrmsResult<AttendanceResponse>(ToResponse(record), StatusCodes.Status200OK);
+    }
+
+    public async Task<IReadOnlyList<AttendanceResponse>> GetAttendanceAsync(
+        string? accountId,
+        string? fromDate,
+        string? toDate,
+        CancellationToken cancellationToken)
+    {
+        var filter = Builders<TeacherAttendance>.Filter.Empty;
+        if (!string.IsNullOrWhiteSpace(accountId))
+        {
+            filter &= Builders<TeacherAttendance>.Filter.Eq(item => item.AccountId, accountId);
+        }
+        if (!string.IsNullOrWhiteSpace(fromDate))
+        {
+            filter &= Builders<TeacherAttendance>.Filter.Gte(item => item.Date, fromDate);
+        }
+        if (!string.IsNullOrWhiteSpace(toDate))
+        {
+            filter &= Builders<TeacherAttendance>.Filter.Lte(item => item.Date, toDate);
+        }
+        var records = await _attendance.Find(filter)
+            .SortByDescending(item => item.Date)
+            .Limit(1000)
+            .ToListAsync(cancellationToken);
+        return records.Select(ToResponse).ToArray();
+    }
+
+    public async Task<HrmsResult<LeaveResponse>> CreateLeaveAsync(
+        string accountId,
+        string teacherName,
+        CreateLeaveRequest request,
+        CancellationToken cancellationToken)
+    {
+        var allowedTypes = new[] { "Casual leave", "Sick leave", "Annual leave", "Unpaid leave" };
+        if (!allowedTypes.Contains(request.LeaveType, StringComparer.Ordinal) ||
+            request.ToDate < request.FromDate ||
+            string.IsNullOrWhiteSpace(request.Reason) ||
+            request.Reason.Trim().Length > 1000)
+        {
+            return new HrmsResult<LeaveResponse>(null, StatusCodes.Status400BadRequest, "Enter valid leave dates, type, and reason.");
+        }
+        var leave = new TeacherLeave
+        {
+            AccountId = accountId,
+            TeacherName = teacherName,
+            LeaveType = request.LeaveType,
+            FromDateUtc = request.FromDate.UtcDateTime,
+            ToDateUtc = request.ToDate.UtcDateTime,
+            Reason = request.Reason.Trim(),
+            Status = "Pending",
+            CreatedAtUtc = DateTime.UtcNow
+        };
+        await _leaves.InsertOneAsync(leave, cancellationToken: cancellationToken);
+        await AddNotificationAsync("LeaveRequested", $"Leave request from {teacherName}", leave.Id, cancellationToken);
+        return new HrmsResult<LeaveResponse>(ToResponse(leave), StatusCodes.Status201Created);
+    }
+
+    public async Task<IReadOnlyList<LeaveResponse>> GetLeavesAsync(string? accountId, CancellationToken cancellationToken)
+    {
+        var records = await _leaves.Find(item => accountId == null || item.AccountId == accountId)
+            .SortByDescending(item => item.CreatedAtUtc)
+            .Limit(500)
+            .ToListAsync(cancellationToken);
+        return records.Select(ToResponse).ToArray();
+    }
+
+    public async Task<LeaveResponse?> ReviewLeaveAsync(
+        string leaveId,
+        ReviewDecisionRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!ObjectId.TryParse(leaveId, out _) ||
+            request.Decision is not ("Approved" or "Rejected") ||
+            request.Note?.Length > 500)
+        {
+            return null;
+        }
+        var leave = await _leaves.Find(item => item.Id == leaveId && item.Status == "Pending")
+            .FirstOrDefaultAsync(cancellationToken);
+        if (leave is null)
+        {
+            return null;
+        }
+        leave.Status = request.Decision;
+        leave.ReviewNote = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim();
+        await _leaves.ReplaceOneAsync(item => item.Id == leaveId, leave, cancellationToken: cancellationToken);
+        return ToResponse(leave);
+    }
+
+    public async Task<HrmsResult<DoubtResponse>> CreateDoubtAsync(
+        string accountId,
+        string studentName,
+        string grade,
+        string section,
+        CreateDoubtRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Question) || request.Question.Trim().Length > 2000)
+        {
+            return new HrmsResult<DoubtResponse>(null, StatusCodes.Status400BadRequest, "Enter a question up to 2,000 characters.");
+        }
+        var doubt = new StudentDoubt
+        {
+            StudentAccountId = accountId,
+            StudentName = studentName,
+            Grade = grade,
+            Section = section,
+            Question = request.Question.Trim(),
+            CreatedAtUtc = DateTime.UtcNow
+        };
+        await _doubts.InsertOneAsync(doubt, cancellationToken: cancellationToken);
+        await AddNotificationAsync("StudentDoubt", $"New student question from {studentName}", doubt.Id, cancellationToken);
+        return new HrmsResult<DoubtResponse>(ToResponse(doubt), StatusCodes.Status201Created);
+    }
+
+    public async Task<IReadOnlyList<DoubtResponse>> GetDoubtsAsync(
+        string? studentAccountId,
+        string? grade,
+        string? section,
+        CancellationToken cancellationToken)
+    {
+        var filter = Builders<StudentDoubt>.Filter.Empty;
+        if (studentAccountId is not null)
+        {
+            filter &= Builders<StudentDoubt>.Filter.Eq(item => item.StudentAccountId, studentAccountId);
+        }
+        if (grade is not null)
+        {
+            filter &= Builders<StudentDoubt>.Filter.Eq(item => item.Grade, grade);
+        }
+        if (section is not null)
+        {
+            filter &= Builders<StudentDoubt>.Filter.Eq(item => item.Section, section);
+        }
+        var records = await _doubts.Find(filter)
+            .SortByDescending(item => item.CreatedAtUtc)
+            .Limit(500)
+            .ToListAsync(cancellationToken);
+        return records.Select(ToResponse).ToArray();
+    }
+
+    public async Task<DoubtResponse?> ReplyToDoubtAsync(
+        string doubtId,
+        string teacherAccountId,
+        string? grade,
+        string? section,
+        ReplyDoubtRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!ObjectId.TryParse(doubtId, out _) ||
+            string.IsNullOrWhiteSpace(request.Answer) ||
+            request.Answer.Trim().Length > 2000)
+        {
+            return null;
+        }
+        var doubt = await _doubts.Find(item => item.Id == doubtId).FirstOrDefaultAsync(cancellationToken);
+        if (doubt is null)
+        {
+            return null;
+        }
+        if (grade is not null &&
+            (!string.Equals(doubt.Grade, grade, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(doubt.Section, section, StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+        doubt.Answer = request.Answer.Trim();
+        doubt.AnsweredByAccountId = teacherAccountId;
+        doubt.AnsweredAtUtc = DateTime.UtcNow;
+        await _doubts.ReplaceOneAsync(item => item.Id == doubtId, doubt, cancellationToken: cancellationToken);
+        return ToResponse(doubt);
+    }
+
+    public async Task<PayrollSummaryResponse?> GetPayrollSummaryAsync(
+        string month,
+        string accountId,
+        decimal monthlySalary,
+        CancellationToken cancellationToken)
+    {
+        if (!DateTime.TryParseExact(month, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out _) ||
+            monthlySalary < 0 ||
+            string.IsNullOrWhiteSpace(accountId))
+        {
+            return null;
+        }
+        var teacher = await _accounts.Find(item => item.Id == accountId && item.Role == "Teacher")
+            .FirstOrDefaultAsync(cancellationToken);
+        if (teacher is null)
+        {
+            return null;
+        }
+        var monthStart = DateTime.ParseExact(month + "-01", "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var startDate = monthStart.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var endDate = monthStart.AddMonths(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var monthFilter = Builders<TeacherAttendance>.Filter.Eq(item => item.AccountId, accountId) &
+            Builders<TeacherAttendance>.Filter.Gte(item => item.Date, startDate) &
+            Builders<TeacherAttendance>.Filter.Lt(item => item.Date, endDate);
+        var records = await _attendance.Find(monthFilter)
+            .Limit(10000)
+            .ToListAsync(cancellationToken);
+        return new PayrollSummaryResponse(
+            month,
+            accountId,
+            teacher.DisplayName,
+            monthlySalary,
+            records.Select(item => item.Date).Distinct(StringComparer.Ordinal).Count(),
+            records.Count(item => item.LateMinutes > 0),
+            records.Sum(item => item.LateMinutes),
+            monthlySalary);
+    }
+
+    public async Task<IReadOnlyList<SchoolNotificationResponse>> GetNotificationsAsync(CancellationToken cancellationToken)
+    {
+        var records = await _notifications.Find(item => !item.IsRead)
+            .SortByDescending(item => item.CreatedAtUtc)
+            .Limit(200)
+            .ToListAsync(cancellationToken);
+        return records.Select(item => new SchoolNotificationResponse(
+            item.Id!, item.Type, item.Message, item.RelatedId, new DateTimeOffset(item.CreatedAtUtc, TimeSpan.Zero), item.IsRead)).ToArray();
+    }
+
+    public async Task<bool> MarkNotificationReadAsync(string notificationId, CancellationToken cancellationToken)
+    {
+        if (!ObjectId.TryParse(notificationId, out _))
+        {
+            return false;
+        }
+        var result = await _notifications.UpdateOneAsync(
+            item => item.Id == notificationId,
+            Builders<SchoolNotification>.Update.Set(item => item.IsRead, true),
+            cancellationToken: cancellationToken);
+        return result.ModifiedCount > 0;
+    }
+
+    private async Task<string> StoreFileAsync(
+        IFormFile file,
+        string purpose,
+        CancellationToken cancellationToken,
+        GridFSBucket? bucket = null)
+    {
+        var stream = file.OpenReadStream();
+        var header = new byte[8];
+        var read = await stream.ReadAsync(header, cancellationToken);
+        stream.Position = 0;
+        var contentType = GetVerifiedContentType(header.AsSpan(0, read));
+        if (contentType is null)
+        {
+            await stream.DisposeAsync();
+            throw new InvalidDataException("The selected file type is not supported.");
+        }
+        var target = bucket ?? _documents;
+        var metadata = new BsonDocument
+        {
+            { "contentType", contentType },
+            { "purpose", purpose },
+            { "originalName", Path.GetFileName(file.FileName) },
+            { "uploadedAtUtc", DateTime.UtcNow }
+        };
+        await using (stream)
+        {
+            var id = await target.UploadFromStreamAsync(
+                $"{Guid.NewGuid():N}{Path.GetExtension(file.FileName).ToLowerInvariant()}",
+                stream,
+                new GridFSUploadOptions { Metadata = metadata },
+                cancellationToken);
+            return id.ToString();
+        }
+    }
+
+    private async Task AddNotificationAsync(
+        string type,
+        string message,
+        string? relatedId,
+        CancellationToken cancellationToken) =>
+        await _notifications.InsertOneAsync(
+            new SchoolNotification
+            {
+                Type = type,
+                Message = message,
+                RelatedId = relatedId,
+                CreatedAtUtc = DateTime.UtcNow
+            },
+            cancellationToken: cancellationToken);
+
+    private static bool IsAllowedFile(IFormFile? file, bool imageOnly)
+    {
+        if (file is null || file.Length is <= 0 or > MaximumDocumentBytes)
+        {
+            return false;
+        }
+        var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+        return imageOnly
+            ? extension is ".jpg" or ".jpeg" or ".png"
+            : extension is ".jpg" or ".jpeg" or ".png" or ".pdf";
+    }
+
+    private static string? GetVerifiedContentType(ReadOnlySpan<byte> header)
+    {
+        if (header.Length >= 3 && header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff)
+        {
+            return "image/jpeg";
+        }
+        if (header.Length >= 8 && header[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+        {
+            return "image/png";
+        }
+        if (header.Length >= 5 && Encoding.ASCII.GetString(header[..5]) == "%PDF-")
+        {
+            return "application/pdf";
+        }
+        return null;
+    }
+
+    private static int GetLateMinutes(DateTimeOffset punch, string startTime, int graceMinutes)
+    {
+        if (!TimeOnly.TryParseExact(startTime, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start))
+        {
+            start = new TimeOnly(8, 0);
+        }
+        var localDate = punch.Date;
+        var shiftStart = new DateTimeOffset(
+            localDate.Add(start.ToTimeSpan()),
+            IndiaOffset).AddMinutes(graceMinutes);
+        return Math.Max(0, (int)Math.Floor((punch - shiftStart).TotalMinutes));
+    }
+
+    private static bool IsValidCoordinates(double latitude, double longitude) =>
+        double.IsFinite(latitude) && double.IsFinite(longitude) &&
+        latitude is >= -90 and <= 90 && longitude is >= -180 and <= 180;
+
+    private static double DistanceMeters(double latitude1, double longitude1, double latitude2, double longitude2)
+    {
+        const double earthRadius = 6_371_000;
+        var lat1 = DegreesToRadians(latitude1);
+        var lat2 = DegreesToRadians(latitude2);
+        var latitudeDelta = DegreesToRadians(latitude2 - latitude1);
+        var longitudeDelta = DegreesToRadians(longitude2 - longitude1);
+        var a = Math.Pow(Math.Sin(latitudeDelta / 2), 2) +
+            Math.Cos(lat1) * Math.Cos(lat2) * Math.Pow(Math.Sin(longitudeDelta / 2), 2);
+        return earthRadius * 2 * Math.Atan2(Math.Sqrt(a), Math.Sqrt(1 - a));
+    }
+
+    private static double DegreesToRadians(double value) => value * Math.PI / 180;
+
+    private static GeofenceResponse ToResponse(SchoolGeofence geofence) =>
+        new(geofence.Latitude, geofence.Longitude, geofence.RadiusMeters, geofence.Enabled,
+            new DateTimeOffset(geofence.UpdatedAtUtc, TimeSpan.Zero));
+
+    private static TeacherProfileResponse ToResponse(TeacherProfile profile) =>
+        new(profile.AccountId, profile.Name, profile.FatherName, profile.MotherName, profile.Email, profile.Address,
+            profile.Status, profile.PhotoFileId, profile.IdProofFileId,
+            new DateTimeOffset(profile.SubmittedAtUtc, TimeSpan.Zero), profile.ReviewNote);
+
+    private static AttendanceResponse ToResponse(TeacherAttendance record) =>
+        new(record.Id!, record.AccountId, record.TeacherName, record.Date,
+            new DateTimeOffset(record.CheckInAtUtc, TimeSpan.Zero),
+            record.CheckOutAtUtc is null ? null : new DateTimeOffset(record.CheckOutAtUtc.Value, TimeSpan.Zero),
+            record.LateMinutes, record.CheckInDistanceMeters, record.CheckOutDistanceMeters, record.CheckInPhotoFileId);
+
+    private static LeaveResponse ToResponse(TeacherLeave record) =>
+        new(record.Id!, record.AccountId, record.TeacherName, record.LeaveType,
+            new DateTimeOffset(record.FromDateUtc, TimeSpan.Zero),
+            new DateTimeOffset(record.ToDateUtc, TimeSpan.Zero),
+            record.Reason, record.Status, new DateTimeOffset(record.CreatedAtUtc, TimeSpan.Zero));
+
+    private static DoubtResponse ToResponse(StudentDoubt record) =>
+        new(record.Id!, record.StudentAccountId, record.StudentName, record.Grade, record.Section,
+            record.Question, record.Answer, new DateTimeOffset(record.CreatedAtUtc, TimeSpan.Zero));
+
+    private static string ReadStringMetadata(BsonDocument? metadata, string key) =>
+        metadata is not null && metadata.TryGetValue(key, out var value) && value.IsString
+            ? value.AsString
+            : "application/octet-stream";
+}
+
+public sealed record HrmsFile(GridFSDownloadStream Stream, string ContentType);

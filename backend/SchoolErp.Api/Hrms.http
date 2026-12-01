@@ -1,0 +1,214 @@
+@baseUrl = http://localhost:5001
+@token = replace-with-access-token-from-login
+@teacherAccountId = replace-with-teacher-account-id
+@profileFileId = replace-with-profile-file-id
+@attendanceId = replace-with-attendance-id
+@leaveId = replace-with-leave-id
+@doubtId = replace-with-doubt-id
+@notificationId = replace-with-notification-id
+@quizRecordId = replace-with-quiz-record-id
+
+### Sign in; copy accessToken into @token for the remaining requests
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "super_admin",
+  "password": "{{BOOTSTRAP_ADMIN_PASSWORD}}",
+  "expectedRole": "Administrator"
+}
+
+### Get the saved school boundary
+GET {{baseUrl}}/api/hrms/geofence
+Authorization: Bearer {{token}}
+
+### Save the school boundary (administrator)
+PUT {{baseUrl}}/api/hrms/geofence
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "latitude": 28.6139,
+  "longitude": 77.209,
+  "radiusMeters": 300
+}
+
+### Read attendance policy
+GET {{baseUrl}}/api/hrms/attendance-policy
+Authorization: Bearer {{token}}
+
+### Save attendance policy (administrator)
+PUT {{baseUrl}}/api/hrms/attendance-policy
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "schoolStartTime": "08:00",
+  "graceMinutes": 10
+}
+
+### Get my teacher profile
+GET {{baseUrl}}/api/hrms/profile
+Authorization: Bearer {{token}}
+
+### Submit teacher profile (replace file paths with local JPEG/PNG and ID image/PDF files)
+POST {{baseUrl}}/api/hrms/profile
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=HrmsBoundary
+
+--HrmsBoundary
+Content-Disposition: form-data; name="name"
+
+Teacher Example
+--HrmsBoundary
+Content-Disposition: form-data; name="fatherName"
+
+Parent Example
+--HrmsBoundary
+Content-Disposition: form-data; name="motherName"
+
+Parent Example
+--HrmsBoundary
+Content-Disposition: form-data; name="email"
+
+teacher@example.edu
+--HrmsBoundary
+Content-Disposition: form-data; name="address"
+
+School address
+--HrmsBoundary
+Content-Disposition: form-data; name="photo"; filename="teacher.jpg"
+Content-Type: image/jpeg
+
+< ./teacher.jpg
+--HrmsBoundary
+Content-Disposition: form-data; name="idProof"; filename="teacher-id.pdf"
+Content-Type: application/pdf
+
+< ./teacher-id.pdf
+--HrmsBoundary--
+
+### List pending teacher profiles (administrator)
+GET {{baseUrl}}/api/hrms/profiles/pending
+Authorization: Bearer {{token}}
+
+### Approve a pending teacher profile (administrator)
+PATCH {{baseUrl}}/api/hrms/profiles/{{teacherAccountId}}/review
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "decision": "Approved",
+  "note": "Documents verified"
+}
+
+### Download an authorized teacher profile document
+GET {{baseUrl}}/api/hrms/profile-files/{{profileFileId}}
+Authorization: Bearer {{token}}
+
+### Search attendance (teacher sees self; administrator sees all)
+GET {{baseUrl}}/api/hrms/attendance?fromDate=2025-01-01&toDate=2025-01-31
+Authorization: Bearer {{token}}
+
+### Check in (teacher; location must be inside the saved boundary)
+POST {{baseUrl}}/api/hrms/attendance/check-in
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=AttendanceBoundary
+
+--AttendanceBoundary
+Content-Disposition: form-data; name="latitude"
+
+28.6139
+--AttendanceBoundary
+Content-Disposition: form-data; name="longitude"
+
+77.209
+--AttendanceBoundary
+Content-Disposition: form-data; name="photo"; filename="attendance.jpg"
+Content-Type: image/jpeg
+
+< ./attendance.jpg
+--AttendanceBoundary--
+
+### Check out (teacher)
+POST {{baseUrl}}/api/hrms/attendance/check-out
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "latitude": 28.6139,
+  "longitude": 77.209
+}
+
+### List leave requests
+GET {{baseUrl}}/api/hrms/leaves
+Authorization: Bearer {{token}}
+
+### Submit teacher leave request
+POST {{baseUrl}}/api/hrms/leaves
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "leaveType": "Casual leave",
+  "fromDate": "2025-01-15T00:00:00+05:30",
+  "toDate": "2025-01-16T00:00:00+05:30",
+  "reason": "Family commitment"
+}
+
+### Approve a leave request (administrator)
+PATCH {{baseUrl}}/api/hrms/leaves/{{leaveId}}/review
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "decision": "Approved",
+  "note": "Approved"
+}
+
+### List student doubts (student gets own; teacher gets assigned class; administrator gets all)
+GET {{baseUrl}}/api/hrms/doubts
+Authorization: Bearer {{token}}
+
+### Submit a student doubt
+POST {{baseUrl}}/api/hrms/doubts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "question": "Could you explain the second step of this problem?"
+}
+
+### Reply to a doubt (assigned teacher or administrator)
+POST {{baseUrl}}/api/hrms/doubts/{{doubtId}}/reply
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "answer": "Start by isolating the variable on one side."
+}
+
+### Generate a teacher salary summary (administrator)
+GET {{baseUrl}}/api/hrms/payroll/summary?month=2025-01&accountId={{teacherAccountId}}&monthlySalary=50000
+Authorization: Bearer {{token}}
+
+### List unread school notifications (administrator)
+GET {{baseUrl}}/api/hrms/notifications
+Authorization: Bearer {{token}}
+
+### Mark a notification as read (administrator)
+PATCH {{baseUrl}}/api/hrms/notifications/{{notificationId}}/read
+Authorization: Bearer {{token}}
+
+### Submit an LMS quiz answer (student; answer key is server-only)
+POST {{baseUrl}}/api/lms/quizzes/{{quizRecordId}}/attempts
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "selectedOption": "B"
+}
+
+### Read quiz attempts (student sees own; assigned teacher/admin sees the class results)
+GET {{baseUrl}}/api/lms/quizzes/{{quizRecordId}}/attempts
+Authorization: Bearer {{token}}

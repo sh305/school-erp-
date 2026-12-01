@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: greenfield-school-erp
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: Mongo__ConnectionString
+        sync: false
+      - key: Mongo__DatabaseName
+        value: school_erp
+      - key: BootstrapAdmin__Username
+        value: super_admin
+      - key: BootstrapAdmin__Password
+        sync: false

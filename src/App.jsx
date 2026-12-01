@@ -1,0 +1,1498 @@
+import { Fragment, useEffect, useState } from "react";
+import Autocomplete from "@mui/material/Autocomplete";
+import TextField from "@mui/material/TextField";
+import {
+  ArrowDown,
+  ArrowDownRight,
+  ArrowRight,
+  ArrowUpRight,
+  Bell,
+  BookOpen,
+  Bus,
+  CalendarDays,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronRight as ChevronMenu,
+  CircleHelp,
+  ClipboardCheck,
+  Clock3,
+  CreditCard,
+  Download,
+  GraduationCap,
+  KeyRound,
+  LayoutDashboard,
+  Library,
+  LogOut,
+  Menu,
+  MessageSquareText,
+  MoreHorizontal,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Upload,
+  Users,
+  Video,
+  X,
+} from "lucide-react";
+import { erpModuleByLabel, erpModuleCards, getErpNavigation, getRbacModuleMenus } from "./erpModules.js";
+
+const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const ERP_TOKEN_KEY = "school-erp-access-token";
+
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const token = window.sessionStorage.getItem(ERP_TOKEN_KEY);
+  if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  return fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+}
+
+const menuIcons = {
+  dashboard: LayoutDashboard,
+  admissions: GraduationCap,
+  inbox: MessageSquareText,
+  application: BookOpen,
+  calendar: CalendarDays,
+  badge: ShieldCheck,
+  students: GraduationCap,
+  contacts: Users,
+  documents: Download,
+  transfer: ArrowRight,
+  academics: BookOpen,
+  classes: BookOpen,
+  subjects: BookOpen,
+  attendance: ClipboardCheck,
+  staff: Users,
+  exams: CalendarDays,
+  results: BookOpen,
+  reports: ArrowDownRight,
+  timetable: Clock3,
+  lms: Library,
+  video: Video,
+  materials: Library,
+  homework: MessageSquareText,
+  questionBank: BookOpen,
+  lessonPlans: Clock3,
+  people: Users,
+  employees: Users,
+  recruitment: Users,
+  organization: Users,
+  leave: CalendarDays,
+  payroll: CreditCard,
+  salary: CreditCard,
+  payslips: CreditCard,
+  compensation: CreditCard,
+  statutory: ShieldCheck,
+  fees: CreditCard,
+  payments: CreditCard,
+  dues: CreditCard,
+  accounts: CreditCard,
+  expenses: CreditCard,
+  budgets: CreditCard,
+  scholarships: GraduationCap,
+  transport: Bus,
+  routes: Bus,
+  vehicles: Bus,
+  library: Library,
+  circulation: Library,
+  inventory: BookOpen,
+  hostel: BookOpen,
+  facilities: Settings,
+  visitors: Users,
+  notices: MessageSquareText,
+  messages: MessageSquareText,
+  admin: Settings,
+  users: Users,
+  roles: ShieldCheck,
+  settings: Settings,
+  menu: Settings,
+  academicYears: CalendarDays,
+  audit: ShieldCheck,
+};
+
+const students = [
+  { initials: "AK", name: "Aarav Kumar", id: "GA-2024-0182", grade: "Grade 8", section: "A", attendance: "96%", status: "Active", color: "mint" },
+  { initials: "MS", name: "Mira Sharma", id: "GA-2024-0179", grade: "Grade 7", section: "B", attendance: "92%", status: "Active", color: "peach" },
+  { initials: "RV", name: "Reyansh Verma", id: "GA-2024-0168", grade: "Grade 9", section: "A", attendance: "88%", status: "Active", color: "lilac" },
+  { initials: "SI", name: "Sara Iqbal", id: "GA-2024-0151", grade: "Grade 6", section: "C", attendance: "98%", status: "Active", color: "blue" },
+  { initials: "AD", name: "Arjun Das", id: "GA-2024-0146", grade: "Grade 8", section: "B", attendance: "76%", status: "Review", color: "yellow" },
+];
+
+const moduleContent = {
+  Teachers: {
+    subtitle: "Your faculty, all in one place.",
+    columns: ["TEACHER", "EMPLOYEE ID", "SUBJECT", "CLASSES", "STATUS"],
+    rows: [
+      ["NS", "Nisha Sethi", "EMP-1024", "Mathematics", "6 classes", "Active"],
+      ["RM", "Rohan Mehta", "EMP-1019", "Science", "5 classes", "Active"],
+      ["FA", "Fatima Ali", "EMP-1011", "English", "4 classes", "Active"],
+      ["VK", "Vikram Kapoor", "EMP-1008", "Social studies", "5 classes", "Active"],
+    ],
+  },
+  "Classes & sections": {
+    subtitle: "Manage grades, sections, and class teachers.",
+    columns: ["CLASS", "SECTIONS", "CLASS TEACHER", "STUDENTS", "STATUS"],
+    rows: [
+      ["Grade 6", "A, B, C", "Fatima Ali", "86 students", "Active"],
+      ["Grade 7", "A, B", "Rohan Mehta", "62 students", "Active"],
+      ["Grade 8", "A, B, C", "Nisha Sethi", "91 students", "Active"],
+      ["Grade 9", "A, B", "Vikram Kapoor", "67 students", "Active"],
+    ],
+  },
+  Attendance: {
+    subtitle: "A quick view of today's attendance.",
+    columns: ["STUDENT", "STUDENT ID", "CLASS", "CHECK-IN", "STATUS"],
+    rows: [
+      ["AK", "Aarav Kumar", "GA-2024-0182", "Grade 8-A", "08:12 AM", "Present"],
+      ["MS", "Mira Sharma", "GA-2024-0179", "Grade 7-B", "08:18 AM", "Present"],
+      ["RV", "Reyansh Verma", "GA-2024-0168", "Grade 9-A", "—", "Absent"],
+      ["SI", "Sara Iqbal", "GA-2024-0151", "Grade 6-C", "08:05 AM", "Present"],
+    ],
+  },
+  Examinations: {
+    subtitle: "Plan exams and keep results on track.",
+    columns: ["EXAMINATION", "CLASSES", "START DATE", "SUBJECTS", "STATUS"],
+    rows: [
+      ["Term 1 Assessment", "Grades 6–9", "18 Nov 2024", "8 subjects", "Upcoming"],
+      ["Mid-term Examination", "Grades 6–9", "07 Oct 2024", "8 subjects", "Completed"],
+      ["Unit Test 3", "Grades 6–9", "12 Aug 2024", "4 subjects", "Completed"],
+    ],
+  },
+  Timetable: {
+    subtitle: "A clear plan for every school day.",
+    columns: ["TIME", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY"],
+    rows: [
+      ["08:30 – 09:15", "Mathematics", "English", "Science", "Mathematics"],
+      ["09:15 – 10:00", "English", "Science", "Mathematics", "Social studies"],
+      ["10:30 – 11:15", "Science", "Mathematics", "English", "Art"],
+      ["11:15 – 12:00", "Social studies", "Art", "Computer science", "English"],
+    ],
+  },
+  Homework: {
+    subtitle: "Keep assignments and due dates together.",
+    columns: ["ASSIGNMENT", "CLASS", "SUBJECT", "DUE DATE", "STATUS"],
+    rows: [
+      ["Fractions worksheet", "Grade 8-A", "Mathematics", "Tomorrow", "Assigned"],
+      ["Reading response: chapter 4", "Grade 7-B", "English", "18 Nov", "Assigned"],
+      ["Solar system model", "Grade 6-C", "Science", "20 Nov", "Review"],
+    ],
+  },
+  Fees: {
+    subtitle: "Track collections and outstanding payments.",
+    columns: ["STUDENT", "STUDENT ID", "CLASS", "AMOUNT DUE", "STATUS"],
+    rows: [
+      ["Aarav Kumar", "GA-2024-0182", "Grade 8-A", "₹ 12,500", "Paid"],
+      ["Mira Sharma", "GA-2024-0179", "Grade 7-B", "₹ 12,500", "Pending"],
+      ["Reyansh Verma", "GA-2024-0168", "Grade 9-A", "₹ 14,000", "Overdue"],
+      ["Sara Iqbal", "GA-2024-0151", "Grade 6-C", "₹ 11,000", "Paid"],
+    ],
+  },
+  Transport: {
+    subtitle: "Routes, vehicles, and assigned students.",
+    columns: ["ROUTE", "VEHICLE", "DRIVER", "STUDENTS", "STATUS"],
+    rows: [
+      ["North Loop", "Bus 04", "Sanjay Kumar", "32 students", "On route"],
+      ["Lake Road", "Bus 02", "Imran Sheikh", "28 students", "On route"],
+      ["City Centre", "Bus 07", "Rajesh Singh", "25 students", "On route"],
+    ],
+  },
+  Library: {
+    subtitle: "A little more room for curiosity.",
+    columns: ["BOOK TITLE", "AUTHOR", "CATEGORY", "COPIES", "STATUS"],
+    rows: [
+      ["The Blue Umbrella", "Ruskin Bond", "Fiction", "4 available", "Available"],
+      ["A Brief History of Time", "Stephen Hawking", "Science", "2 available", "Available"],
+      ["The Jungle Book", "Rudyard Kipling", "Fiction", "1 borrowed", "Borrowed"],
+    ],
+  },
+  Reports: {
+    subtitle: "Useful school insights, without the spreadsheet maze.",
+    columns: ["REPORT", "CATEGORY", "LAST UPDATED", "OWNER", "STATUS"],
+    rows: [
+      ["Monthly attendance summary", "Attendance", "Today, 9:15 AM", "Administration", "Ready"],
+      ["Term 1 fee collection", "Finance", "Yesterday", "Accounts", "Ready"],
+      ["Class performance overview", "Academics", "12 Nov 2024", "Academic office", "Ready"],
+    ],
+  },
+};
+
+const events = [
+  { day: "18", month: "NOV", title: "Term 1 examinations begin", detail: "All grades · 9:00 AM" },
+  { day: "22", month: "NOV", title: "Parent–teacher meetings", detail: "Grades 6–9 · 10:00 AM" },
+  { day: "29", month: "NOV", title: "Founder's Day celebration", detail: "School auditorium · 4:00 PM" },
+];
+
+function Brand({ inverse = false }) {
+  return (
+    <div className={`brand ${inverse ? "brand-inverse" : ""}`}>
+      <span className="brand-mark"><span /><span /><span /><span /></span>
+      <span className="brand-copy"><strong>GREENFIELD</strong><small>ACADEMY</small></span>
+    </div>
+  );
+}
+
+function SidebarMenuItem({ item, active, expandedMenus, setExpandedMenus, onSelect, level = 0 }) {
+  const Icon = menuIcons[item.icon] ?? BookOpen;
+  const hasChildren = Boolean(item.children?.length);
+  const isExpanded = Boolean(expandedMenus[item.label]);
+
+  return (
+    <>
+      <button
+        className={`nav-item ${active === item.label ? "nav-item-active" : ""} ${item.disabled ? "nav-item-disabled" : ""}`}
+        style={{ paddingLeft: `${10 + level * 13}px` }}
+        disabled={item.disabled}
+        aria-disabled={item.disabled || undefined}
+        onClick={() => {
+          if (item.disabled) return;
+          if (hasChildren) {
+            setExpandedMenus((current) => ({ ...current, [item.label]: !current[item.label] }));
+          } else {
+            onSelect(item.label);
+          }
+        }}
+      >
+        <Icon size={17} strokeWidth={1.8} />
+        <span>{item.label}</span>
+        {item.id === "student-directory" && <span className="nav-count">428</span>}
+        {hasChildren && (isExpanded ? <ChevronDown className="nav-chevron" size={14} /> : <ChevronMenu className="nav-chevron" size={14} />)}
+      </button>
+      {hasChildren && isExpanded && item.children.map((child) => (
+        <SidebarMenuItem
+          key={child.id ?? child.label}
+          item={child}
+          active={active}
+          expandedMenus={expandedMenus}
+          setExpandedMenus={setExpandedMenus}
+          onSelect={onSelect}
+          level={level + 1}
+        />
+      ))}
+    </>
+  );
+}
+
+function App() {
+  const [view, setView] = useState("public");
+  const [role, setRole] = useState("Admin");
+  const [erpAuthenticated, setErpAuthenticated] = useState(false);
+  const [account, setAccount] = useState(null);
+  const [showAdmission, setShowAdmission] = useState(false);
+
+  useEffect(() => {
+    const token = window.sessionStorage.getItem(ERP_TOKEN_KEY);
+    if (!token) return;
+    apiFetch("/api/auth/me")
+      .then(readApiResponse)
+      .then((currentAccount) => {
+        setAccount(currentAccount);
+        setErpAuthenticated(["SuperAdmin", "Principal"].includes(currentAccount.role));
+      })
+      .catch(() => {
+        window.sessionStorage.removeItem(ERP_TOKEN_KEY);
+        setAccount(null);
+        setErpAuthenticated(false);
+      });
+  }, []);
+
+  function openPortal(nextRole) {
+    setRole(nextRole);
+    setView(nextRole === "Admin" ? (erpAuthenticated ? "erp-modules" : "erp-login") : "portal");
+  }
+
+  function completeLogin(session) {
+    window.sessionStorage.setItem(ERP_TOKEN_KEY, session.accessToken);
+    setAccount(session.user);
+    setErpAuthenticated(["SuperAdmin", "Principal"].includes(session.user.role));
+    setRole(session.user.role);
+  }
+
+  async function logout() {
+    try {
+      await apiFetch("/api/auth/logout", { method: "POST" });
+    } catch (logoutError) {
+      window.alert(`The sign-in could not be revoked on the server: ${logoutError.message}`);
+    } finally {
+      window.sessionStorage.removeItem(ERP_TOKEN_KEY);
+      setAccount(null);
+      setErpAuthenticated(false);
+      setView("public");
+    }
+  }
+
+  return view === "public" ? (
+    <PublicSite
+      onDashboard={() => openPortal("Admin")}
+      onApply={() => setShowAdmission(true)}
+      onRole={openPortal}
+    />
+  ) : view === "erp-login" ? (
+    <ErpLoginPage
+      expectedRole="Administrator"
+      onLogin={(session) => { completeLogin(session); setView("erp-modules"); }}
+      onWebsite={() => setView("public")}
+    />
+  ) : view === "portal" ? (
+    <PortalPage
+      role={role}
+      account={account}
+      onLogin={(session) => completeLogin(session)}
+      onLogout={logout}
+      onAdmin={() => openPortal("Admin")}
+      onWebsite={() => setView("public")}
+    />
+  ) : view === "erp-modules" && erpAuthenticated ? (
+    <ModuleLauncher
+      onSelect={(moduleId) => setView(`erp:${moduleId}`)}
+      onLogout={logout}
+    />
+  ) : view.startsWith("erp:") && erpAuthenticated ? (
+    <ErpWorkspace
+      moduleId={view.slice(4)}
+      onSelectModule={() => setView("erp-modules")}
+      onLogout={logout}
+    />
+  ) : (
+    <PublicSite
+      onDashboard={() => openPortal("Admin")}
+      onApply={() => setShowAdmission(true)}
+      onRole={openPortal}
+    />
+  );
+}
+
+function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
+  const [loginId, setLoginId] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      const response = await apiFetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: loginId, password, expectedRole }),
+      });
+      onLogin(await readApiResponse(response));
+    } catch (loginError) {
+      setError(loginError.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="erp-gateway">
+      <header className="gateway-header"><Brand /><button className="portal-link" onClick={onWebsite}><ArrowUpRight size={14} /> Public website</button></header>
+      <section className="erp-login-layout">
+        <div className="erp-login-story">
+          <span className="gateway-orbit gateway-orbit-one" /><span className="gateway-orbit gateway-orbit-two" />
+          <p className="eyebrow">GREENFIELD SCHOOL ERP</p>
+          <h1>Everything your school needs,<br /><em>all in one place.</em></h1>
+          <p>Sign in to manage learning, books, people, transport and hostel operations from one connected workspace.</p>
+          <div className="login-feature-pills"><span><BookOpen size={15} /> Learning</span><span><Library size={15} /> Library</span><span><Users size={15} /> People</span></div>
+        </div>
+        <form className="erp-login-card" onSubmit={submit}>
+          <div className="login-card-icon"><KeyRound size={21} /></div>
+          <p className="eyebrow">WELCOME BACK</p>
+          <h2>Sign in to {expectedRole === "Administrator" ? "ERP" : `${expectedRole} portal`}</h2>
+          <p className="login-card-subtitle">Use the login details provided by your school administrator.</p>
+          <label>Login ID<input autoComplete="username" required value={loginId} onChange={(event) => setLoginId(event.target.value)} placeholder="Enter your login ID" /></label>
+          <label>Password<input autoComplete="current-password" required type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /></label>
+          {error && <div className="login-error" role="alert">{error}</div>}
+          <button className="button button-primary login-submit" type="submit" disabled={submitting}>{submitting ? "Signing in..." : "Sign in"} <ArrowRight size={15} /></button>
+          <div className="login-default-note"><ShieldCheck size={15} /><span>Passwords are case-sensitive. Contact your school administrator if you need account help.</span></div>
+        </form>
+      </section>
+      <footer className="gateway-footer"><span>© 2024 Greenfield Academy</span><span><ShieldCheck size={13} /> School management workspace</span></footer>
+    </main>
+  );
+}
+
+function ModuleLauncher({ onSelect, onLogout }) {
+  return (
+    <main className="erp-gateway module-launcher">
+      <header className="gateway-header"><Brand /><button className="gateway-logout" onClick={onLogout}><LogOut size={15} /> Sign out</button></header>
+      <section className="module-launcher-content">
+        <p className="eyebrow">GREENFIELD ERP · ADMIN WORKSPACE</p>
+        <h1>Choose a module to get started.</h1>
+        <p className="welcome-subtitle">Your school operations, connected in one workspace.</p>
+        <div className="module-card-grid">
+          {erpModuleCards.map((module, index) => {
+            const Icon = menuIcons[module.icon] ?? BookOpen;
+            return (
+              <button
+                key={module.id}
+                className={`module-launch-card ${module.disabled ? "module-launch-card-disabled" : ""}`}
+                disabled={module.disabled}
+                onClick={() => onSelect(module.id)}
+              >
+                <span className={`module-card-icon module-card-tone-${index}`}><Icon size={20} /></span>
+                <span className="module-card-copy"><strong>{module.label}</strong><small>{module.description}</small></span>
+                {module.disabled ? <span className="module-soon">Coming soon</span> : <ArrowUpRight size={17} className="module-card-arrow" />}
+              </button>
+            );
+          })}
+        </div>
+        <div className="launcher-note"><ShieldCheck size={16} /><span>Signed in as <strong>super_admin</strong>. Manage accounts and role access in User & Access Management.</span></div>
+      </section>
+      <footer className="gateway-footer"><span>© 2024 Greenfield Academy</span><span>Choose an available module above</span></footer>
+    </main>
+  );
+}
+
+function ModuleOverview({ module, navigation, onNavigate }) {
+  const pages = [];
+  function collect(items) {
+    for (const entry of items) {
+      if (entry.id && entry.id !== "dashboard" && !entry.disabled) pages.push(entry);
+      collect(entry.items ?? entry.children ?? []);
+    }
+  }
+  collect(navigation.flatMap((group) => group.items));
+  return (
+    <>
+      <div className="welcome-row">
+        <div><p className="eyebrow">GREENFIELD ERP · {module.label.toUpperCase()}</p><h1>{module.label} workspace</h1><p className="welcome-subtitle">Select a task below or use the module menu to open a workspace.</p></div>
+      </div>
+      <section className="module-shortcut-grid">
+        {pages.slice(0, module.id === "setup" ? 10 : 8).map((page) => {
+          const Icon = menuIcons[page.icon] ?? BookOpen;
+          return <button className="module-shortcut-card" key={page.id} onClick={() => onNavigate(page.label)}><span><Icon size={17} /></span><strong>{page.label}</strong><ArrowUpRight size={15} /></button>;
+        })}
+      </section>
+    </>
+  );
+}
+
+function ErpWorkspace({ moduleId, onSelectModule, onLogout }) {
+  const [active, setActive] = useState("Dashboard");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [expandedMenus, setExpandedMenus] = useState({});
+  const module = erpModuleCards.find((entry) => entry.id === moduleId);
+  const navigation = getErpNavigation(moduleId);
+
+  useEffect(() => {
+    setActive("Dashboard");
+    setExpandedMenus({});
+  }, [moduleId]);
+
+  function selectNavigationItem(label) {
+    setActive(label);
+    setMenuOpen(false);
+  }
+
+  return (
+    <div className="erp-layout">
+      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
+        <div className="sidebar-top">
+          <Brand />
+          <button className="icon-button mobile-menu-close" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={18} /></button>
+        </div>
+        <button className="school-switcher" onClick={onSelectModule}>
+          <span className="school-monogram">G</span>
+          <span className="switcher-copy"><strong>{module?.label ?? "Greenfield Academy"}</strong><small>Greenfield Academy · 2024–25</small></span>
+          <ChevronDown size={15} />
+        </button>
+        <div className="nav-scroll">
+          {navigation.map((group) => (
+            <div className="nav-group" key={group.label}>
+              <p className="nav-label">{group.label}</p>
+              {group.items.map((item) => (
+                <SidebarMenuItem
+                  key={item.id ?? item.label}
+                  item={item}
+                  active={active}
+                  expandedMenus={expandedMenus}
+                  setExpandedMenus={setExpandedMenus}
+                  onSelect={selectNavigationItem}
+                />
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="sidebar-bottom">
+          <button className="nav-item" onClick={onSelectModule}><LayoutDashboard size={17} /><span>All modules</span></button>
+          <div className="sidebar-help">
+            <span className="help-icon"><CircleHelp size={17} /></span>
+            <div><strong>Need a hand?</strong><small>School ERP support</small></div>
+            <ArrowUpRight size={15} />
+          </div>
+          <button className="profile-button" onClick={onLogout}>
+            <span className="avatar avatar-admin">SA</span>
+            <span className="profile-copy"><strong>super_admin</strong><small>Administrator · Sign out</small></span>
+            <LogOut size={16} />
+          </button>
+        </div>
+      </aside>
+      {menuOpen && <button className="mobile-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
+      <main className="main-panel">
+        <header className="topbar">
+          <div className="breadcrumb"><button className="mobile-menu-open icon-button" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><span>{module?.label ?? "ERP"}</span><ChevronRight size={14} /><strong>{active === "Dashboard" ? "Overview" : active}</strong></div>
+          <div className="top-actions">
+            <button className="public-switch" onClick={onSelectModule}><LayoutDashboard size={15} /> All modules</button>
+            <span className="top-divider" />
+            <button className="public-switch" onClick={onLogout}><LogOut size={15} /> Sign out</button>
+          </div>
+        </header>
+        <div className="page-content">
+          {active === "Dashboard" ? (
+            <ModuleOverview module={module} navigation={navigation} onNavigate={selectNavigationItem} />
+          ) : (
+            <ModulePage title={active} moduleId={moduleId} />
+          )}
+          <footer className="app-footer"><span>© 2024 Greenfield Academy</span><span>{module?.label} module <Sparkles size={13} /></span></footer>
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function Dashboard({ onNavigate, onRole }) {
+  return (
+    <>
+      <div className="welcome-row">
+        <div><p className="eyebrow">MONDAY, 18 NOVEMBER 2024</p><h1>A lovely day to learn, <span>Admin.</span></h1><p className="welcome-subtitle">Here’s what’s happening across your school today.</p></div>
+        <div className="welcome-actions"><button className="button button-outline" onClick={() => onNavigate("Reports & analytics")}><ArrowUpRight size={15} /> View reports</button><button className="button button-primary" onClick={() => onNavigate("Students")}><span className="button-plus">+</span> Add a student</button></div>
+      </div>
+      <div className="role-strip">
+        <span className="role-hint">QUICK VIEW</span>
+        <button className="role-chip role-chip-active" onClick={() => onRole("Admin")}><ShieldCheck size={14} /> Admin</button>
+        <button className="role-chip" onClick={() => onRole("Teacher")}><Users size={14} /> Teacher portal</button>
+        <button className="role-chip" onClick={() => onRole("Student")}><GraduationCap size={14} /> Student portal</button>
+        <span className="role-spacer" /><span className="updated-note"><span className="status-dot" /> Data updated just now</span>
+      </div>
+      <section className="stats-grid">
+        <StatCard label="Total students" value="1,284" note="+8.2% from last term" icon={GraduationCap} tone="green" trend="up" />
+        <StatCard label="Present today" value="1,196" note="93.1% attendance rate" icon={ClipboardCheck} tone="blue" trend="neutral" />
+        <StatCard label="Fee collection" value="₹ 8.42L" note="76% of monthly target" icon={CreditCard} tone="peach" trend="up" />
+        <StatCard label="Teaching staff" value="68" note="4 on leave today" icon={Users} tone="lilac" trend="neutral" />
+      </section>
+      <section className="dashboard-grid">
+        <div className="panel attendance-panel">
+          <div className="panel-heading"><div><p className="eyebrow">SCHOOL PULSE</p><h2>Attendance overview</h2></div><button className="select-button">This week <ChevronDown size={14} /></button></div>
+          <div className="attendance-summary"><strong>93.1%</strong><span className="trend-label"><ArrowUpRight size={13} /> 2.4%</span><small>average attendance</small></div>
+          <div className="chart-area">
+            <div className="chart-y-labels"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div>
+            <div className="chart">
+              <div className="chart-gridline line-one" /><div className="chart-gridline line-two" /><div className="chart-gridline line-three" /><div className="chart-gridline line-four" />
+              <div className="bar-set">{[72, 85, 67, 93, 79, 95, 78].map((height, index) => <div className="bar-column" key={index}><span className="bar-value" style={{ height: `${height}%` }} /><span className="bar-value bar-muted" style={{ height: `${Math.min(height - 16, 68)}%` }} /></div>)}</div>
+              <div className="chart-x-labels"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+            </div>
+          </div>
+          <div className="chart-legend"><span><i className="legend-green" /> Present</span><span><i className="legend-mint" /> Expected</span></div>
+        </div>
+        <div className="panel events-panel">
+          <div className="panel-heading"><div><p className="eyebrow">SAVE THE DATE</p><h2>Upcoming events</h2></div><button className="text-button" onClick={() => onNavigate("Events calendar")}>View calendar <ArrowRight size={14} /></button></div>
+          <div className="event-list">{events.map((event) => <div className="event-row" key={event.title}><div className="event-date"><strong>{event.day}</strong><span>{event.month}</span></div><div className="event-copy"><strong>{event.title}</strong><span>{event.detail}</span></div><ChevronRight size={16} /></div>)}</div>
+          <button className="event-add-button" onClick={() => onNavigate("Events calendar")}><span>+</span> Add an event to calendar</button>
+        </div>
+      </section>
+      <section className="panel students-panel">
+        <div className="panel-heading students-heading"><div><p className="eyebrow">YOUR SCHOOL COMMUNITY</p><h2>Recently enrolled students <span className="subtle-count">428 total</span></h2></div><button className="text-button" onClick={() => onNavigate("Students")}>All students <ArrowRight size={14} /></button></div>
+        <StudentTable students={students.slice(0, 4)} compact />
+      </section>
+      <section className="bottom-note"><div className="note-icon"><Sparkles size={17} /></div><div><strong>A small reminder, a big difference.</strong><span>Term 1 exam schedules are ready to share with families.</span></div><button onClick={() => onNavigate("Exam schedules")}>Review schedule <ArrowRight size={14} /></button></section>
+    </>
+  );
+}
+
+function StatCard({ label, value, note, icon: Icon, tone, trend }) {
+  return <div className="stat-card"><div className="stat-top"><span>{label}</span><span className={`stat-icon icon-${tone}`}><Icon size={17} /></span></div><strong className="stat-value">{value}</strong><div className="stat-note">{trend === "up" ? <ArrowUpRight size={13} /> : <span className="neutral-mark">•</span>}{note}</div></div>;
+}
+
+function StudentTable({ students: rows, compact = false }) {
+  return (
+    <div className={`table-scroll ${compact ? "compact-table" : ""}`}>
+      <table><thead><tr><th>STUDENT</th><th>STUDENT ID</th><th>CLASS</th><th>ATTENDANCE</th><th>STATUS</th><th /></tr></thead><tbody>
+        {rows.map((student) => <tr key={student.id}><td><div className="student-cell"><span className={`avatar avatar-${student.color}`}>{student.initials}</span><strong>{student.name}</strong></div></td><td className="id-cell">{student.id}</td><td>{student.grade} · {student.section}</td><td><span className="attendance-cell">{student.attendance}</span></td><td><span className={`badge ${student.status === "Active" ? "badge-green" : "badge-amber"}`}><i />{student.status}</span></td><td><button className="row-more" aria-label={`More options for ${student.name}`}><MoreHorizontal size={18} /></button></td></tr>)}
+        {!rows.length && <tr><td className="empty-row" colSpan="6">No students match your search.</td></tr>}
+      </tbody></table>
+    </div>
+  );
+}
+
+function ModulePage({ title, moduleId }) {
+  const module = erpModuleByLabel[title];
+  if (moduleId === "setup" && module) return <SetupPage module={module} />;
+  if (moduleId === "user-management" && module?.id === "role-menu-permissions") return <RolePermissionsPage />;
+  if (moduleId === "user-management" && module?.id === "security-audit-logs") return <AuditLogsPage module={module} />;
+  if (!module) {
+    return <div className="panel module-error">This menu item does not have a configured module yet.</div>;
+  }
+  if (module.id === "recorded-lessons") return <RecordedLessonsPage module={module} />;
+  if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage />;
+  if (moduleId === "user-management" && module.id === "roles-permissions") {
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved demo role is not editable. Custom roles are stored as records and do not yet control application authorization.</span></div></div><ModuleRecordsPage module={module} /></>;
+  }
+  if (moduleId === "user-management" && module.id === "user-accounts") {
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Account records only — no login is provisioned</strong><span>Invite delivery, password setup, account locking, and server-side authorization are not connected in this demo.</span></div></div><ModuleRecordsPage module={module} /></>;
+  }
+  if (moduleId === "user-management" && module.id === "user-branch-access") {
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Branch mappings are configuration records</strong><span>They are not yet enforced as data filters on API requests or reports.</span></div></div><ModuleRecordsPage module={module} /></>;
+  }
+  if (moduleId === "user-management" && module.id === "user-permission-overrides") {
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Overrides are stored, not applied</strong><span>Expiry dates and grant/deny rules are not evaluated by the demo authorization layer.</span></div></div><ModuleRecordsPage module={module} /></>;
+  }
+  return <ModuleRecordsPage module={module} />;
+}
+
+function SetupPage({ module }) {
+  const [records, setRecords] = useState([]);
+  const [formValues, setFormValues] = useState({});
+  const [editingId, setEditingId] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function loadRecords() {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await apiFetch(`/api/erp/${module.id}/records`);
+      setRecords(await readApiResponse(response));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setFormOpen(false);
+    setEditingId("");
+    setSearch("");
+    setNotice("");
+    loadRecords();
+  }, [module.id]);
+
+  function startCreate() {
+    setEditingId("");
+    setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""])));
+    setError("");
+    setNotice("");
+    setFormOpen(true);
+  }
+
+  function startEdit(record) {
+    setEditingId(record.id);
+    setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, record.fields[field.name] ?? ""])));
+    setError("");
+    setNotice("");
+    setFormOpen(true);
+  }
+
+  async function saveRecord(event) {
+    event.preventDefault();
+    const titleField = module.fields[0];
+    const title = formValues[titleField.name]?.trim();
+    if (!title) {
+      setError(`${titleField.label} is required.`);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await apiFetch(
+        editingId ? `/api/erp/${module.id}/records/${editingId}` : `/api/erp/${module.id}/records`,
+        {
+          method: editingId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, status: "Active", fields: formValues }),
+        },
+      );
+      await readApiResponse(response);
+      setFormOpen(false);
+      setNotice(`${module.label} saved successfully.`);
+      await loadRecords();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteRecord(record) {
+    if (!window.confirm(`Delete "${record.title}"? This cannot be undone.`)) return;
+    setError("");
+    setNotice("");
+    try {
+      const response = await apiFetch(`/api/erp/${module.id}/records/${record.id}`, { method: "DELETE" });
+      await readApiResponse(response);
+      setNotice(`${module.label} deleted.`);
+      await loadRecords();
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  const visibleRecords = records.filter((record) =>
+    `${record.title} ${Object.values(record.fields).join(" ")}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  const columns = module.fields.slice(0, 4);
+
+  return (
+    <>
+      <div className="page-title-row setup-title-row">
+        <div><p className="eyebrow">ERP CONFIGURATION · {module.label.toUpperCase()}</p><h1>{module.label}</h1><p className="welcome-subtitle">Configure organization, academics, and system-wide defaults for your school.</p></div>
+        <button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {module.label.toLowerCase()}</button>
+      </div>
+      <div className="setup-context-bar"><span className="setup-context-icon"><Settings size={16} /></span><div><strong>Setup workspace</strong><small>Settings are organized by the three configuration areas in your setup blueprint.</small></div><span className="setup-record-count">{records.length} saved</span><button className="icon-button" onClick={loadRecords} aria-label="Refresh setup records"><RefreshCw size={15} /></button></div>
+      {error && <div className="module-error" role="alert">{error}</div>}
+      {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
+      {formOpen && (
+        <form className="panel erp-record-form setup-form" onSubmit={saveRecord}>
+          <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE CONFIGURATION" : "NEW CONFIGURATION"}</p><h2>{editingId ? `Edit ${module.label.toLowerCase()}` : module.label}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
+          <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Selected image filenames are saved with this configuration; file storage is not connected yet.</p>}
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
+        </form>
+      )}
+      <div className="panel table-panel setup-records-panel">
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Configurations <span>{records.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => setSearch(event.target.value)} /></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
+          {visibleRecords.map((record) => {
+            const lockedRole = module.id === "roles-permissions"
+              && (record.fields.isSystemRole === "true" || record.fields.roleCode === "SUPER_ADM");
+            return <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td>{lockedRole ? <span className="rbac-lock-badge"><ShieldCheck size={13} /> Locked</span> : <div className="record-row-actions"><button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div>}</td></tr>;
+          })}
+          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No configurations match your search." : "No configurations yet. Add the first one to get started."}</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading setup configurations…</td></tr>}
+        </tbody></table></div>
+        <div className="table-pagination"><span>Showing <strong>{visibleRecords.length}</strong> of <strong>{records.length}</strong> configurations</span><div><button className="pagination-active">1</button></div></div>
+      </div>
+    </>
+  );
+}
+
+function SetupField({ field, value, onChange }) {
+  if (field.type === "toggle") {
+    return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => onChange(value === "true" ? "false" : "true")}><i /></button></label>;
+  }
+  if (field.type === "file") {
+    return <label className="setup-file-field">{field.label}<input type="file" accept="image/png,image/svg+xml,image/jpeg" onChange={(event) => onChange(event.target.files?.[0]?.name ?? "")} /><small>{value || "PNG, SVG or JPG image"}</small></label>;
+  }
+  if (field.options) {
+    const selected = field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "");
+    return <label className="setup-field">{field.label}<Autocomplete multiple={Boolean(field.multiple)} options={field.options} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} renderInput={(params) => <TextField {...params} size="small" placeholder={field.multiple ? "Choose one or more" : "Select or type"} />} /></label>;
+  }
+  if (field.type === "textarea") {
+    return <label className="setup-field setup-field-wide">{field.label}<textarea required={field.required} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
+  }
+  return <label className="setup-field">{field.label}<input type={field.type === "autocomplete" ? "text" : field.type} required={field.required} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
+}
+
+function RolePermissionsPage() {
+  const [roles, setRoles] = useState([]);
+  const [permissionRecords, setPermissionRecords] = useState([]);
+  const [permissions, setPermissions] = useState({});
+  const [dirtyMenuIds, setDirtyMenuIds] = useState(() => new Set());
+  const [selectedRoleCode, setSelectedRoleCode] = useState("SUPER_ADM");
+  const [selectedModuleId, setSelectedModuleId] = useState("all");
+  const [cloneFrom, setCloneFrom] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const modules = getRbacModuleMenus();
+  const actions = [
+    ["canView", "View"],
+    ["canCreate", "Create"],
+    ["canEdit", "Edit"],
+    ["canDelete", "Delete"],
+    ["canExport", "Export"],
+    ["canApprove", "Approve"],
+  ];
+
+  async function loadData() {
+    setLoading(true);
+    setError("");
+    try {
+      const [roleResponse, permissionResponse] = await Promise.all([
+        apiFetch("/api/erp/roles-permissions/records"),
+        apiFetch("/api/erp/role-menu-permissions/records"),
+      ]);
+      const [roleData, permissionData] = await Promise.all([
+        readApiResponse(roleResponse),
+        readApiResponse(permissionResponse),
+      ]);
+      setRoles(roleData);
+      setPermissionRecords(permissionData);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  useEffect(() => {
+    const saved = {};
+    for (const record of permissionRecords) {
+      if (record.fields.roleCode !== selectedRoleCode) continue;
+      saved[record.fields.permissionKey] = Object.fromEntries(
+        actions.map(([key]) => [key, record.fields[key] === "true"]),
+      );
+    }
+    setPermissions(saved);
+    setDirtyMenuIds(new Set());
+  }, [permissionRecords, selectedRoleCode]);
+
+  const roleOptions = [
+    { code: "SUPER_ADM", name: "Super Admin", builtIn: true },
+    ...roles
+      .map((record) => ({ code: record.fields.roleCode, name: record.fields.roleName }))
+      .filter((role) => role.code && role.code !== "SUPER_ADM"),
+  ];
+  const visibleModules = selectedModuleId === "all" ? modules : modules.filter((entry) => entry.id === selectedModuleId);
+  const allVisibleMenuItems = visibleModules.flatMap((entry) => entry.items.map((menu) => ({ ...menu, moduleId: entry.id, moduleName: entry.label })));
+
+  function updatePermission(menuId, action, checked) {
+    setPermissions((current) => {
+      const next = { ...current, [menuId]: { ...(current[menuId] ?? {}) } };
+      next[menuId][action] = checked;
+      if (action !== "canView" && checked) next[menuId].canView = true;
+      if (action === "canView" && !checked) {
+        for (const [permission] of actions) next[menuId][permission] = false;
+      }
+      return next;
+    });
+    setDirtyMenuIds((current) => new Set(current).add(menuId));
+    setNotice("");
+  }
+
+  function setVisibleViewOnly() {
+    setPermissions((current) => {
+      const next = { ...current };
+      for (const menu of allVisibleMenuItems) {
+        next[menu.id] = Object.fromEntries(actions.map(([key]) => [key, key === "canView"]));
+      }
+      return next;
+    });
+    setDirtyMenuIds((current) => new Set([...current, ...allVisibleMenuItems.map((menu) => menu.id)]));
+    setNotice("");
+  }
+
+  function copyPermissions() {
+    if (!cloneFrom) return;
+    const copied = { ...permissions };
+    const sourcePermissions = {};
+    for (const record of permissionRecords) {
+      if (record.fields.roleCode !== cloneFrom) continue;
+      if (!allVisibleMenuItems.some((menu) => menu.id === record.fields.permissionKey)) continue;
+      sourcePermissions[record.fields.permissionKey] = Object.fromEntries(actions.map(([key]) => [key, record.fields[key] === "true"]));
+    }
+    for (const menu of allVisibleMenuItems) {
+      copied[menu.id] = sourcePermissions[menu.id] ?? Object.fromEntries(actions.map(([key]) => [key, false]));
+    }
+    setPermissions(copied);
+    setDirtyMenuIds(new Set(allVisibleMenuItems.map((menu) => menu.id)));
+    setNotice("");
+  }
+
+  async function saveMatrix() {
+    setSaving(true);
+    setError("");
+    setNotice("");
+    const changes = [...dirtyMenuIds].map((permissionKey) => {
+      const current = permissions[permissionKey] ?? {};
+      const existing = permissionRecords.find((record) =>
+        record.fields.roleCode === selectedRoleCode && record.fields.permissionKey === permissionKey,
+      );
+      const hasAnyPermission = actions.some(([key]) => current[key]);
+      return { permissionKey, current, existing, hasAnyPermission };
+    }).filter((change) => change.hasAnyPermission || change.existing);
+
+    try {
+      const requests = changes.map(({ permissionKey, current, existing }) => {
+        const menu = allVisibleMenuItems.find((entry) => entry.id === permissionKey)
+          ?? modules.flatMap((entry) => entry.items.map((item) => ({ ...item, moduleId: entry.id, moduleName: entry.label }))).find((entry) => entry.id === permissionKey);
+        if (!menu) throw new Error(`Menu "${permissionKey}" could not be resolved.`);
+        if (!actions.some(([key]) => current[key]) && existing) {
+          return () => apiFetch(`/api/erp/role-menu-permissions/records/${existing.id}`, { method: "DELETE" }).then(readApiResponse);
+        }
+        const fields = {
+          roleCode: selectedRoleCode,
+          roleName: roleOptions.find((role) => role.code === selectedRoleCode)?.name ?? selectedRoleCode,
+          permissionKey,
+          menuId: menu.menuId,
+          moduleId: menu.moduleId,
+          moduleName: menu.moduleName,
+          menuName: menu.label,
+          ...Object.fromEntries(actions.map(([key]) => [key, String(Boolean(current[key]))])),
+        };
+        const method = existing ? "PUT" : "POST";
+        const url = existing
+          ? `/api/erp/role-menu-permissions/records/${existing.id}`
+          : "/api/erp/role-menu-permissions/records";
+        return () => apiFetch(url, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: menu.label, status: "Active", fields }),
+        }).then(readApiResponse);
+      });
+      let failed = 0;
+      for (let index = 0; index < requests.length; index += 10) {
+        const results = await Promise.allSettled(requests.slice(index, index + 10).map((request) => request()));
+        failed += results.filter((result) => result.status === "rejected").length;
+      }
+      await loadData();
+      if (failed) setError(`${failed} permission update${failed === 1 ? "" : "s"} failed. Successful updates may already be saved; refresh and retry.`);
+      else setNotice("Permission matrix saved.");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="page-title-row">
+        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · RBAC</p><h1>Role Menu Permissions</h1><p className="welcome-subtitle">Define which actions each role can perform across the ERP menus.</p></div>
+        <button className="button button-primary" onClick={saveMatrix} disabled={saving || loading || !dirtyMenuIds.size}><Check size={15} />{saving ? "Saving matrix..." : "Save permission matrix"}</button>
+      </div>
+      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Permission configuration is not enforced by the demo API</strong><span>These records do not currently filter sidebars or authorize backend requests.</span></div></div>
+      <section className="panel rbac-filter-panel">
+        <label>Selected role<select value={selectedRoleCode} onChange={(event) => setSelectedRoleCode(event.target.value)}>{roleOptions.map((role) => <option key={role.code} value={role.code}>{role.name} ({role.code}){role.builtIn ? " · Built-in demo role" : ""}</option>)}</select></label>
+        <label>Filter by module<select value={selectedModuleId} onChange={(event) => setSelectedModuleId(event.target.value)}><option value="all">All modules</option>{modules.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</select></label>
+        <label>Copy permissions from<select value={cloneFrom} onChange={(event) => setCloneFrom(event.target.value)}><option value="">Select an existing role...</option>{roleOptions.filter((role) => role.code !== selectedRoleCode).map((role) => <option key={role.code} value={role.code}>{role.name} ({role.code})</option>)}</select></label>
+        <button className="button button-outline" onClick={copyPermissions} disabled={!cloneFrom}>Copy matrix</button>
+      </section>
+      {error && <div className="module-error" role="alert">{error}</div>}
+      {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
+      <div className="panel table-panel rbac-matrix-panel">
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div><div className="table-actions"><button className="filter-button" onClick={setVisibleViewOnly}>Select all view only</button><button className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-scroll"><table><thead><tr><th>MODULE / MENU NAME</th>{actions.map(([, label]) => <th className="rbac-action-heading" key={label}>{label.toUpperCase()}</th>)}</tr></thead><tbody>
+          {visibleModules.map((module) => (
+            <Fragment key={module.id}>
+              <tr className="rbac-module-row"><td colSpan={actions.length + 1}>{module.label}</td></tr>
+              {module.items.map((menu) => <tr key={menu.id}><td className="rbac-menu-name">{menu.label}</td>{actions.map(([key, label]) => <td className="rbac-checkbox-cell" key={key}><input type="checkbox" aria-label={`${label} for ${menu.label}`} checked={Boolean(permissions[menu.id]?.[key])} onChange={(event) => updatePermission(menu.id, key, event.target.checked)} /></td>)}</tr>)}
+            </Fragment>
+          ))}
+          {!loading && !allVisibleMenuItems.length && <tr><td className="empty-row" colSpan={actions.length + 1}>No menus are available for this filter.</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan={actions.length + 1}>Loading roles and permissions...</td></tr>}
+        </tbody></table></div>
+      </div>
+    </>
+  );
+}
+
+function AuditLogsPage({ module }) {
+  const [records, setRecords] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [userFilter, setUserFilter] = useState("");
+  const [eventFilter, setEventFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState("");
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch(`/api/erp/${module.id}/records`)
+      .then(readApiResponse)
+      .then((data) => { if (active) setRecords(data); })
+      .catch((requestError) => { if (active) setError(requestError.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [module.id, reload]);
+
+  const visibleRecords = records.filter((record) => {
+    const fields = record.fields;
+    return (!userFilter || (fields.userName ?? "").toLowerCase().includes(userFilter.toLowerCase()))
+      && (!eventFilter || fields.eventType === eventFilter)
+      && (!dateFilter || (fields.timestamp ?? "").startsWith(dateFilter));
+  });
+
+  return (
+    <>
+      <div className="page-title-row"><div><p className="eyebrow">USER & ACCESS MANAGEMENT · SECURITY</p><h1>Login History & Audit Logs</h1><p className="welcome-subtitle">Review login activity and role, permission, and branch access changes.</p></div><button className="button button-outline" onClick={() => setReload((current) => current + 1)}><RefreshCw size={14} /> Refresh</button></div>
+      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Read-only security history</strong><span>Audit event capture is not connected yet. This view only displays records written by a future backend audit service.</span></div></div>
+      <section className="panel rbac-filter-panel audit-filter-panel">
+        <label>Filter user<input value={userFilter} onChange={(event) => setUserFilter(event.target.value)} placeholder="All users" /></label>
+        <label>Event type<select value={eventFilter} onChange={(event) => setEventFilter(event.target.value)}><option value="">All events</option><option>Login & Role Changes</option><option>User Login</option><option>Permission Change</option><option>Branch Mapping</option><option>Export</option><option>Failed Login</option></select></label>
+        <label>Date<input type="date" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} /></label>
+      </section>
+      {error && <div className="module-error" role="alert">{error}</div>}
+      <div className="panel table-panel rbac-audit-panel"><div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Security events <span>{visibleRecords.length}</span></button></div></div>
+        <div className="table-scroll"><table><thead><tr><th>TIMESTAMP</th><th>USER</th><th>ACTION / EVENT</th><th>BRANCH / IP</th><th>STATUS</th></tr></thead><tbody>
+          {visibleRecords.map((record) => <tr key={record.id}><td>{record.fields.timestamp || "—"}</td><td>{record.fields.userName || "—"}</td><td>{record.fields.eventType || record.title}</td><td>{record.fields.branchIp || "—"}</td><td>{record.fields.status || "—"}</td></tr>)}
+          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan="5">No audit events have been recorded.</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan="5">Loading audit events...</td></tr>}
+        </tbody></table></div>
+      </div>
+    </>
+  );
+}
+
+async function readApiResponse(response) {
+  const responseText = await response.text();
+  let payload = {};
+  if (responseText) {
+    try {
+      payload = JSON.parse(responseText);
+    } catch {
+      payload = { message: responseText };
+    }
+  }
+  if (!response.ok) {
+    throw new Error(payload.message || `Request failed with status ${response.status}.`);
+  }
+  return payload;
+}
+
+function ErpField({ field, value, onChange }) {
+  const updateValue = (nextValue) => onChange(nextValue ?? "");
+
+  if (field.type === "toggle") {
+    return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => updateValue(value === "true" ? "false" : "true")}><i /></button></label>;
+  }
+
+  return (
+    <label key={field.name}>
+      {field.label}
+      {field.options ? (
+        <Autocomplete
+          multiple={Boolean(field.multiple)}
+          freeSolo
+          options={field.options}
+          value={field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "")}
+          onChange={(_, nextValue) => updateValue(field.multiple ? nextValue.join(", ") : nextValue)}
+          onInputChange={(_, nextValue, reason) => {
+            if (reason === "input" && !field.multiple) updateValue(nextValue);
+          }}
+          renderInput={(params) => <TextField {...params} required={field.required} size="small" />}
+        />
+      ) : (
+        <input
+          type={field.type}
+          required={field.required}
+          value={value ?? ""}
+          onChange={(event) => updateValue(event.target.value)}
+        />
+      )}
+    </label>
+  );
+}
+
+function AutomaticTimetablePage() {
+  const [academicYear, setAcademicYear] = useState("2025-26");
+  const [schoolDays, setSchoolDays] = useState(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
+  const [periodsPerDay, setPeriodsPerDay] = useState("5");
+  const [periodLengthMinutes, setPeriodLengthMinutes] = useState("45");
+  const [schoolStartTime, setSchoolStartTime] = useState("09:00");
+  const [lunchStartTime, setLunchStartTime] = useState("12:45");
+  const [lunchEndTime, setLunchEndTime] = useState("13:00");
+  const [timetable, setTimetable] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    setTimetable(null);
+    apiFetch(`/api/lms/timetables?academicYear=${encodeURIComponent(academicYear)}`)
+      .then(readApiResponse)
+      .then((data) => { if (active) setTimetable(data.timetable ?? null); })
+      .catch((requestError) => { if (active) setError(requestError.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [academicYear]);
+
+  async function generateTimetable(event) {
+    event.preventDefault();
+    setGenerating(true);
+    setError("");
+    try {
+      const response = await apiFetch("/api/lms/timetables/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          academicYear,
+          schoolDays,
+          periodsPerDay: Number(periodsPerDay),
+          periodLengthMinutes: Number(periodLengthMinutes),
+          schoolStartTime,
+          lunchStartTime,
+          lunchEndTime,
+        }),
+      });
+      setTimetable(await readApiResponse(response));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  const timetableField = (name, label, value, onChange, type = "text", required = false) => (
+    <label key={name}>{label}<input type={type} required={required} value={value} onChange={(event) => onChange(event.target.value)} /></label>
+  );
+  const periods = Array.from({ length: timetable?.periodsPerDay ?? 0 }, (_, index) => index + 1);
+
+  return (
+    <>
+      <div className="page-title-row"><div><p className="eyebrow">ACADEMICS & LMS · TIMETABLE BUILDER</p><h1>Automatic timetable generation</h1><p className="welcome-subtitle">Build class schedules from subject-teacher mappings, availability, and fixed school times.</p></div></div>
+      <div className="module-insight"><div className="module-insight-icon"><Clock3 size={18} /></div><div><strong>School schedule: Monday–Saturday · 5 periods · 45 minutes</strong><span>Lunch break is fixed at 12:45–13:00. Start time defaults to 09:00 and can be changed below.</span></div></div>
+      {error && <div className="module-error" role="alert">{error}</div>}
+      <form className="panel erp-record-form" onSubmit={generateTimetable}>
+        <div className="panel-heading"><div><p className="eyebrow">GENERATION SETTINGS</p><h2>School week & period times</h2></div><span className="badge badge-green"><i /> Teacher conflicts prevented</span></div>
+        <div className="erp-form-grid timetable-settings-grid">
+          <ErpField field={{ name: "academicYear", label: "Academic year", type: "autocomplete", required: true, options: ["2024-25", "2025-26", "2026-27"] }} value={academicYear} onChange={setAcademicYear} />
+          <label className="timetable-days-field">School days<Autocomplete multiple options={["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]} value={schoolDays} onChange={(_, value) => setSchoolDays(value)} renderInput={(params) => <TextField {...params} size="small" placeholder="Choose days" />} /></label>
+          {timetableField("periodsPerDay", "Periods per day", periodsPerDay, setPeriodsPerDay, "number", true)}
+          {timetableField("periodLengthMinutes", "Period length (minutes)", periodLengthMinutes, setPeriodLengthMinutes, "number", true)}
+          {timetableField("schoolStartTime", "School start time", schoolStartTime, setSchoolStartTime, "time", true)}
+          {timetableField("lunchStartTime", "Lunch starts", lunchStartTime, setLunchStartTime, "time", true)}
+          {timetableField("lunchEndTime", "Lunch ends", lunchEndTime, setLunchEndTime, "time", true)}
+        </div>
+        <p className="timetable-help">Each class needs teacher-subject mappings whose weekly periods total {schoolDays.length * Number(periodsPerDay || 0)}. Teacher availability marked “Not available” is respected.</p>
+        <div className="record-form-actions"><button type="submit" className="button button-primary" disabled={generating || !schoolDays.length}>{generating ? "Generating schedules..." : "Generate timetable"}</button></div>
+      </form>
+      {timetable && <div className="module-insight"><div className="module-insight-icon"><Check size={18} /></div><div><strong>{timetable.classes.length} class schedules generated for {timetable.academicYear}</strong><span>Generated {new Date(timetable.generatedAtUtc).toLocaleString()} · Lunch {timetable.lunchStartTime}–{timetable.lunchEndTime}</span></div></div>}
+      {loading && <div className="panel timetable-empty">Loading the saved timetable...</div>}
+      {!loading && !timetable && !error && <div className="panel timetable-empty"><strong>No timetable generated for {academicYear} yet.</strong><span>Add teacher-subject mappings first, then generate the timetable.</span></div>}
+      {timetable && <section className="timetable-grid">{timetable.classes.map((classSchedule) => (
+        <article className="panel timetable-class-card" key={`${classSchedule.grade}-${classSchedule.section}`}>
+          <div className="panel-heading"><div><p className="eyebrow">CLASS SCHEDULE</p><h2>{classSchedule.grade} · Section {classSchedule.section}</h2></div></div>
+          <div className="table-scroll"><table><thead><tr><th>DAY</th>{periods.map((period) => {
+            const firstSlot = classSchedule.slots.find((slot) => slot.period === period);
+            return <th key={period}>P{period}<small>{firstSlot ? `${firstSlot.startTime}–${firstSlot.endTime}` : ""}</small></th>;
+          })}</tr></thead><tbody>{timetable.schoolDays.map((day) => <tr key={day}><th>{day}</th>{periods.map((period) => {
+            const slot = classSchedule.slots.find((entry) => entry.day === day && entry.period === period);
+            return <td key={period}>{slot && <span className="timetable-cell"><strong>{slot.subject}</strong><small>{slot.teacher}</small></span>}</td>;
+          })}</tr>)}</tbody></table></div>
+        </article>
+      ))}</section>}
+    </>
+  );
+}
+
+function ModuleRecordsPage({ module }) {
+  const [records, setRecords] = useState([]);
+  const [formValues, setFormValues] = useState({});
+  const [editingId, setEditingId] = useState("");
+  const [formOpen, setFormOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function loadRecords() {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await apiFetch(`/api/erp/${module.id}/records`);
+      setRecords(await readApiResponse(response));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadRecords();
+  }, [module.id]);
+
+  function startCreate() {
+    setEditingId("");
+    setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, ""])));
+    setError("");
+    setFormOpen(true);
+  }
+
+  function startEdit(record) {
+    setEditingId(record.id);
+    setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, record.fields[field.name] ?? ""])));
+    setError("");
+    setFormOpen(true);
+  }
+
+  async function saveRecord(event) {
+    event.preventDefault();
+    const titleField = module.fields[0];
+    const title = formValues[titleField.name]?.trim();
+    if (!title) {
+      setError(`${titleField.label} is required.`);
+      return;
+    }
+    let fieldsToSave = formValues;
+    if (module.id === "roles-permissions") {
+      const roleCode = formValues.roleCode?.trim().toUpperCase();
+      const duplicateRole = records.some((record) =>
+        record.id !== editingId && (
+          record.fields.roleCode?.trim().toUpperCase() === roleCode
+          || record.fields.roleName?.trim().toLowerCase() === title.toLowerCase()
+        ),
+      );
+      if (duplicateRole) {
+        setError("Role name and role code must both be unique.");
+        return;
+      }
+      if (roleCode === "SUPER_ADM" || title.toLowerCase() === "super admin") {
+        setError("Super Admin and SUPER_ADM are reserved for the built-in demo administrator role.");
+        return;
+      }
+      fieldsToSave = { ...formValues, roleCode };
+    }
+
+    setSaving(true);
+    setError("");
+    try {
+      const response = await apiFetch(
+        editingId ? `/api/erp/${module.id}/records/${editingId}` : `/api/erp/${module.id}/records`,
+        {
+          method: editingId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, status: formValues.status || "Active", fields: fieldsToSave }),
+        },
+      );
+      await readApiResponse(response);
+      setFormOpen(false);
+      await loadRecords();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function deleteRecord(record) {
+    if (!window.confirm(`Delete "${record.title}"? This cannot be undone.`)) return;
+    setError("");
+    try {
+      const response = await apiFetch(`/api/erp/${module.id}/records/${record.id}`, { method: "DELETE" });
+      await readApiResponse(response);
+      await loadRecords();
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  const visibleRecords = records.filter((record) =>
+    `${record.title} ${Object.values(record.fields).join(" ")}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  const columns = module.fields.slice(0, 5);
+  const recordNoun = {
+    "roles-permissions": "role",
+    "user-accounts": "user",
+    "user-branch-access": "branch access mapping",
+    "user-permission-overrides": "user override",
+  }[module.id] ?? module.label.toLowerCase();
+
+  return (
+    <>
+      <div className="page-title-row"><div><p className="eyebrow">SCHOOL ERP · {module.id.toUpperCase().replaceAll("-", " ")}</p><h1>{module.label}</h1><p className="welcome-subtitle">Manage {recordNoun} records in your school workspace.</p></div><button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {recordNoun}</button></div>
+      <div className="module-insight"><div className="module-insight-icon"><Sparkles size={18} /></div><div><strong>{records.length} saved record{records.length === 1 ? "" : "s"}</strong><span>Changes are stored in your MongoDB Atlas database.</span></div><button onClick={loadRecords} aria-label="Refresh records"><RefreshCw size={15} /></button></div>
+      {error && !formOpen && <div className="module-error" role="alert">{error}</div>}
+      {formOpen && (
+        <form className="panel erp-record-form" onSubmit={saveRecord}>
+          <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE RECORD" : "NEW RECORD"}</p><h2>{editingId ? `Edit ${recordNoun}` : `Add ${recordNoun}`}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
+          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : `Create ${recordNoun}`}</button></div>
+        </form>
+      )}
+      <div className="panel table-panel">
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">All records <span>{records.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => setSearch(event.target.value)} /></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
+          {visibleRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions"><button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div></td></tr>)}
+          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No records match your search." : "No records yet. Add the first one to get started."}</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading records from MongoDB Atlas…</td></tr>}
+        </tbody></table></div>
+        <div className="table-pagination"><span>Showing <strong>{visibleRecords.length}</strong> of <strong>{records.length}</strong> records</span><div><button className="pagination-active">1</button></div></div>
+      </div>
+    </>
+  );
+}
+
+function RecordedLessonsPage({ module }) {
+  const [lessons, setLessons] = useState([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+  const [file, setFile] = useState(null);
+  const [values, setValues] = useState(Object.fromEntries(module.fields.map((field) => [field.name, ""])));
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    apiFetch("/api/lms/recorded-lessons")
+      .then(readApiResponse)
+      .then((data) => { if (active) setLessons(data); })
+      .catch((requestError) => { if (active) setError(requestError.message); });
+    return () => { active = false; };
+  }, [reload]);
+
+  async function uploadLesson(event) {
+    event.preventDefault();
+    if (!file) {
+      setError("Choose a recorded video before uploading.");
+      return;
+    }
+    if (file.size > 500 * 1024 * 1024) {
+      setError("Video file must be 500 MB or smaller.");
+      return;
+    }
+
+    setUploading(true);
+    setError("");
+    const formData = new FormData();
+    for (const [key, value] of Object.entries(values)) formData.append(key, value);
+    formData.append("video", file);
+    try {
+      await readApiResponse(await apiFetch("/api/lms/recorded-lessons", { method: "POST", body: formData }));
+      setFormOpen(false);
+      setFile(null);
+      setValues(Object.fromEntries(module.fields.map((field) => [field.name, ""])));
+      setReload((current) => current + 1);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function deleteLesson(lesson) {
+    if (!window.confirm(`Delete the recorded lesson "${lesson.title}"?`)) return;
+    try {
+      await readApiResponse(await apiFetch(`/api/lms/recorded-lessons/${lesson.id}`, { method: "DELETE" }));
+      setReload((current) => current + 1);
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  return (
+    <>
+      <div className="page-title-row"><div><p className="eyebrow">LEARNING MANAGEMENT · VIDEO LIBRARY</p><h1>Recorded lessons</h1><p className="welcome-subtitle">Upload class recordings and keep them organized by grade and subject.</p></div><button className="button button-primary" onClick={() => { setError(""); setFormOpen((current) => !current); }}><Upload size={15} /> Upload a video</button></div>
+      <div className="module-insight"><div className="module-insight-icon"><Video size={18} /></div><div><strong>MongoDB Atlas GridFS video library</strong><span>MP4, WebM, MOV, or M4V · Maximum 500 MB per recording.</span></div><button onClick={() => setReload((current) => current + 1)} aria-label="Refresh videos"><RefreshCw size={15} /></button></div>
+      {error && <div className="module-error" role="alert">{error}</div>}
+      {formOpen && <form className="panel erp-record-form" onSubmit={uploadLesson}><div className="panel-heading"><div><p className="eyebrow">NEW CLASS RECORDING</p><h2>Upload a lesson video</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close upload form"><X size={18} /></button></div><div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} value={values[field.name]} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}<label className="video-file-field">Recorded video<input type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v" required onChange={(event) => setFile(event.target.files?.[0] ?? null)} /><small>{file ? `${file.name} · ${(file.size / (1024 * 1024)).toFixed(1)} MB` : "Choose an MP4, WebM, MOV, or M4V recording."}</small></label></div><div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={uploading}>{uploading ? "Uploading to Atlas..." : "Upload recording"}</button></div></form>}
+      <section className="recorded-video-grid">{lessons.map((lesson) => <article className="panel recorded-video-card" key={lesson.id}><video controls preload="metadata" src={`/api/lms/recorded-lessons/${lesson.id}/video`} /><div className="recorded-video-meta"><div><strong>{lesson.title}</strong><span>{lesson.grade}{lesson.section ? ` · Section ${lesson.section}` : ""} · {lesson.subject}</span><small>{lesson.teacher || "Teacher"} · {(lesson.size / (1024 * 1024)).toFixed(1)} MB</small></div><button className="row-more danger-action" onClick={() => deleteLesson(lesson)} aria-label={`Delete ${lesson.title}`}><Trash2 size={15} /></button></div></article>)}{!lessons.length && <div className="panel recorded-empty"><span><Video size={24} /></span><strong>No recorded lessons yet</strong><p>Upload a class recording to share it with the right grade and subject.</p><button className="button button-outline" onClick={() => setFormOpen(true)}><Upload size={14} /> Upload first video</button></div>}</section>
+    </>
+  );
+}
+
+function PublicSite({ onDashboard, onApply, onRole }) {
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  return (
+    <div className="public-site">
+      <div className="announcement"><Sparkles size={14} /><span>Admissions open for the 2025–26 school year</span><button onClick={onApply}>Enquire now <ArrowRight size={13} /></button></div>
+      <header className="public-header">
+        <a className="brand-link" href="#home"><Brand /></a>
+        <nav className="public-nav"><a href="#about">Our school</a><a href="#learning">Learning</a><a href="#campus">Campus life</a><a href="#news">News & events</a></nav>
+        <div className="public-header-actions">
+          <button className="portal-link" onClick={onDashboard}>School ERP <ArrowUpRight size={14} /></button>
+          <button className="portal-link" onClick={() => onRole("Student")}>Student portal <ArrowUpRight size={14} /></button>
+          <button className="button button-primary public-apply" onClick={onApply}>Enquire about admission <ArrowRight size={15} /></button>
+          <button className="icon-button public-menu" aria-label="Toggle menu" aria-expanded={mobileMenuOpen} onClick={() => setMobileMenuOpen((open) => !open)}><Menu size={19} /></button>
+        </div>
+        {mobileMenuOpen && <nav className="mobile-public-menu">
+          <a href="#about" onClick={() => setMobileMenuOpen(false)}>Our school</a>
+          <a href="#learning" onClick={() => setMobileMenuOpen(false)}>Learning</a>
+          <a href="#campus" onClick={() => setMobileMenuOpen(false)}>Campus life</a>
+          <a href="#news" onClick={() => setMobileMenuOpen(false)}>News & events</a>
+          <button onClick={() => { setMobileMenuOpen(false); onDashboard(); }}>School ERP <ArrowUpRight size={14} /></button>
+          <button onClick={() => { setMobileMenuOpen(false); onRole("Student"); }}>Student portal <ArrowUpRight size={14} /></button>
+          <button onClick={() => { setMobileMenuOpen(false); onRole("Teacher"); }}>Teacher portal <ArrowUpRight size={14} /></button>
+        </nav>}
+      </header>
+      <main>
+        <section className="hero-section" id="home"><div className="hero-copy"><div className="hero-kicker"><span /> A SCHOOL THAT FEELS LIKE HOME</div><h1>Curious minds.<br /><em>Kind hearts.</em><br />Bright futures.</h1><p>Big ideas start with a little wonder. At Greenfield, every child is known, encouraged, and inspired to find their own way forward.</p><div className="hero-actions"><button className="button button-primary" onClick={onApply}>Start your journey <ArrowRight size={16} /></button><a href="#about" className="discover-link">Discover Greenfield <span><ArrowDown size={14} /></span></a></div><div className="hero-social-proof"><div className="mini-avatars"><span>R</span><span>M</span><span>A</span><span>S</span></div><div><strong>A community of 1,200+ learners</strong><span>Growing brighter, together.</span></div></div></div><div className="hero-image-wrap"><img className="hero-image" src="https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1400&q=85" alt="Students learning together in a bright classroom" /><div className="image-shade" /><div className="hero-image-note"><span className="note-sun">✳</span><span><strong>Room to be you.</strong><small>Space to become anything.</small></span></div><div className="hero-image-caption"><span className="caption-dot" /> A place to belong</div><div className="hero-index">01 <span /> 04</div></div><div className="hero-decoration">G</div></section>
+        <div className="trust-strip"><span>Learning with purpose since 1998</span><div><strong>26</strong><small>years of<br />inspiring learners</small></div><div><strong>18:1</strong><small>student-to-teacher<br />care ratio</small></div><div><strong>94%</strong><small>families would<br />recommend us</small></div></div>
+        <section className="intro-section" id="about"><div className="intro-image"><img src="https://images.unsplash.com/photo-1503676260728-1c00da094a0b?auto=format&fit=crop&w=1000&q=85" alt="A student enjoying a creative classroom activity" /><span className="image-label">Learning looks good on you <Sparkles size={13} /></span></div><div className="intro-copy"><p className="eyebrow">A LITTLE ABOUT US</p><h2>School should open doors.<br /><em>And minds.</em></h2><p>We're a close-knit school with a big-hearted approach to learning. Here, strong foundations meet hands-on discovery, and good questions matter just as much as the right answers.</p><p>From the first hello to the final school bell, we make space for every learner to feel seen, try something new, and grow into who they're becoming.</p><a className="underlined-link" href="#learning">Get to know our school <ArrowRight size={15} /></a></div></section>
+        <section className="learning-section" id="learning"><div className="section-heading"><div><p className="eyebrow">MORE THAN A CLASSROOM</p><h2>Learning that goes <em>places.</em></h2></div><p>Good learning isn't one-size-fits-all. We give every student the tools and confidence to find their own way.</p></div><div className="learning-cards"><article className="learning-card card-green"><span className="learning-number">01 / THINK</span><BookOpen size={24} /><h3>Curiosity comes first.</h3><p>Strong academics, brought to life through questions, projects, and a little bit of wonder.</p><a href="#campus">Explore academics <ArrowUpRight size={14} /></a></article><article className="learning-card card-peach"><span className="learning-number">02 / BELONG</span><Users size={24} /><h3>Room for every voice.</h3><p>A kind, inclusive community where students are encouraged to show up as themselves.</p><a href="#campus">Meet our community <ArrowUpRight size={14} /></a></article><article className="learning-card card-blue"><span className="learning-number">03 / BECOME</span><Sparkles size={24} /><h3>Ready for what's next.</h3><p>Creativity, confidence, and the courage to make a positive difference in the world.</p><a href="#campus">See student life <ArrowUpRight size={14} /></a></article></div></section>
+        <section className="campus-section" id="campus"><div className="campus-photo"><img src="https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=1400&q=85" alt="A welcoming school campus with open green spaces" /><span className="campus-stamp">COME<br />AS YOU<br />ARE <span>✳</span></span></div><div className="campus-copy"><p className="eyebrow">A PLACE TO GROW</p><h2>Good days start<br />with <em>feeling at home.</em></h2><p>Whether it's a quiet corner to read, a field to run wild on, or a friend to share lunch with, there's a place here that feels like yours.</p><a className="underlined-link" href="#news">Take a look around <ArrowRight size={15} /></a><div className="campus-quick-links"><button><span><Library size={17} /></span> Our library <ArrowUpRight size={14} /></button><button><span><Bus size={17} /></span> Getting here <ArrowUpRight size={14} /></button><button><span><CalendarDays size={17} /></span> School calendar <ArrowUpRight size={14} /></button></div></div></section>
+        <section className="news-section" id="news"><div className="section-heading"><div><p className="eyebrow">HAPPENING AT GREENFIELD</p><h2>Little moments.<br /><em>Big memories.</em></h2></div><a className="underlined-link" href="#news">All news & events <ArrowRight size={15} /></a></div><div className="news-grid"><article className="news-card"><img src="https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=700&q=80" alt="Students preparing for a school event" /><div className="news-meta"><span>UPCOMING EVENT</span><time>18 NOV 2024</time></div><h3>Term 1 examinations begin</h3><p>A thoughtful note for families about the upcoming assessment schedule.</p><a href="#news">Read the update <ArrowRight size={14} /></a></article><article className="news-card"><img src="https://images.unsplash.com/photo-1472162072942-cd5147eb3902?auto=format&fit=crop&w=700&q=80" alt="Family and school community gathering" /><div className="news-meta"><span>SCHOOL COMMUNITY</span><time>22 NOV 2024</time></div><h3>There's a seat for every family</h3><p>Join us for a warm conversation at our upcoming parent–teacher meetings.</p><a href="#news">Read the update <ArrowRight size={14} /></a></article><article className="news-card news-card-feature"><span className="feature-mark">✳</span><p className="eyebrow">A NOTE FROM OUR PRINCIPAL</p><h3>“The best thing we can give a child is the confidence to be curious.”</h3><span className="principal-sign">Mrs. Ananya Shah <small>Principal, Greenfield Academy</small></span><a href="#about">Read her welcome <ArrowRight size={14} /></a></article></div></section>
+        <section className="admission-cta" id="admission"><div className="cta-decoration">✳</div><p className="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p><h2>Come as you are.<br /><em>Grow into anything.</em></h2><p>We'd love to show you around. Tell us a little about your family and we'll be in touch.</p><button className="button button-light" onClick={onApply}>Enquire about admission <ArrowRight size={15} /></button><span className="cta-note">No pressure. Just a friendly hello.</span></section>
+      </main>
+      <footer className="public-footer"><div className="footer-main"><div className="footer-about"><Brand inverse /><p>A school for curious minds and kind hearts. Come find your place at Greenfield.</p><span className="footer-address">12 Garden Lane, New Delhi 110001<br />+91 11 4567 8900 · hello@greenfield.edu.in</span></div><div className="footer-links"><div><strong>GET TO KNOW US</strong><a href="#about">Our school</a><a href="#learning">Learning</a><a href="#campus">Campus life</a><a href="#news">News & events</a></div><div><strong>HERE TO HELP</strong><a href="#admission">Admissions</a><button onClick={() => onRole("Student")}>Student portal</button><button onClick={() => onRole("Teacher")}>Teacher portal</button><button onClick={onDashboard}>School office</button></div><div><strong>COME SAY HELLO</strong><a href="mailto:hello@greenfield.edu.in">Send us a note</a><a href="#campus">Find our campus</a><button onClick={onDashboard}>Staff login <LogOut size={13} /></button></div></div></div><div className="footer-bottom"><span>© 2024 Greenfield Academy. Made with care.</span><span>Privacy · Accessibility · Terms</span><a href="#home">Back to top ↑</a></div></footer>
+    </div>
+  );
+}
+
+function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
+  const [section, setSection] = useState("Dashboard");
+  if (!account || account.role !== role) {
+    return (
+      <ErpLoginPage
+        expectedRole={role}
+        onLogin={onLogin}
+        onWebsite={onWebsite}
+      />
+    );
+  }
+  const isTeacher = role === "Teacher";
+  const links = isTeacher
+    ? ["Dashboard", "My classes", "Student attendance", "Homework", "Marks entry", "Timetable", "Leave application"]
+    : ["Dashboard", "My profile", "Attendance", "Fee details", "Exam results", "Homework", "Timetable", "Notices"];
+  const pageTitle = section === "Dashboard" ? "Your school day, at a glance." : section;
+  const accountClass = account.grade ? `${account.grade}${account.section ? ` · Section ${account.section}` : ""}` : "Class not assigned";
+
+  return (
+    <div className="portal-shell">
+      <header className="portal-header"><Brand /><div className="portal-header-actions"><button className="portal-link" onClick={onWebsite}>Public website <ArrowUpRight size={14} /></button><button className="portal-admin-link" onClick={onAdmin}>School office <ArrowRight size={14} /></button><button className="portal-admin-link" onClick={onLogout}>Sign out <LogOut size={14} /></button></div></header>
+      <div className="portal-body">
+        <aside className="portal-sidebar"><p className="eyebrow">{isTeacher ? "TEACHER SPACE" : "STUDENT SPACE"}</p><div className="portal-person"><span className={`avatar ${isTeacher ? "avatar-peach" : "avatar-mint"}`}>{(account.displayName || account.username).slice(0, 2).toUpperCase()}</span><div><strong>{account.displayName}</strong><small>{accountClass}</small></div></div><nav>{links.map((link, index) => <button key={link} className={section === link ? "portal-nav-active" : ""} onClick={() => setSection(link)}>{index === 0 ? <LayoutDashboard size={16} /> : index === 1 ? <BookOpen size={16} /> : index === 2 ? <ClipboardCheck size={16} /> : index === 3 ? <MessageSquareText size={16} /> : index === 4 ? <GraduationCap size={16} /> : index === 5 ? <Clock3 size={16} /> : <CalendarDays size={16} />}{link}</button>)}</nav><div className="portal-sidebar-note"><ShieldCheck size={16} /><span>Signed in securely as {account.username}.</span></div></aside>
+        <main className="portal-main"><div className="portal-main-top"><span>{isTeacher ? "TEACHER PORTAL" : "STUDENT PORTAL"} <ChevronRight size={13} /> {section}</span></div><div className="portal-content"><p className="eyebrow">{account.role.toUpperCase()} · AUTHENTICATED</p><h1>{pageTitle}</h1><p className="welcome-subtitle">{accountClass}</p>
+          <div className="portal-welcome"><div><p className="eyebrow">WELCOME, {account.displayName.toUpperCase()}</p><h2>{isTeacher ? "Your teacher account is active." : "Your student account is active."}</h2><p>Sign-in and access are verified by the school API. Learning and HRMS workflows are currently available in the school mobile app.</p></div><span className="portal-welcome-icon">{isTeacher ? <BookOpen size={27} /> : <Sparkles size={26} />}</span></div>
+          <section className="panel portal-table-panel"><div className="panel-heading"><div><p className="eyebrow">SCHOOL ACCOUNT</p><h2>{section === "Dashboard" ? "Account details" : section}</h2></div></div><div className="portal-list"><div className="portal-list-row"><span className="portal-list-icon"><ShieldCheck size={16} /></span><div><strong>{account.displayName}</strong><small>{account.username}</small></div><span className="portal-row-detail">{accountClass}</span></div></div></section>
+          <div className="portal-footnote"><ShieldCheck size={15} /><span>Your school account is private. If something doesn't look right, contact the school office.</span></div>
+        </div></main>
+      </div>
+    </div>
+  );
+}
+
+function AdmissionModal({ onClose }) {
+  const [form, setForm] = useState({ parentName: "", email: "", phone: "", studentName: "", grade: "" });
+  const [status, setStatus] = useState("idle");
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    setStatus("sending");
+    setError("");
+    try {
+      const response = await apiFetch("/api/admission-enquiries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(detail || "Your enquiry could not be submitted. Please try again.");
+      }
+      setStatus("sent");
+    } catch (requestError) {
+      setStatus("error");
+      setError(requestError.message === "Failed to fetch" ? "We couldn't reach the school server. Please try again in a moment." : requestError.message);
+    }
+  }
+
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="admission-modal" role="dialog" aria-modal="true" aria-labelledby="admission-title"><div className="modal-heading"><div><p className="eyebrow">WE'RE GLAD YOU'RE HERE</p><h2 id="admission-title">{status === "sent" ? "A lovely first step." : "Let's start a conversation."}</h2><p>{status === "sent" ? "Your enquiry is with our admissions team. We'll be in touch soon." : "Leave us a few details and our admissions team will get back to you."}</p></div><button className="icon-button" onClick={onClose} aria-label="Close admission form"><X size={19} /></button></div>{status === "sent" ? <div className="success-message"><span><Check size={22} /></span><strong>Enquiry sent successfully</strong><button className="button button-primary" onClick={onClose}>Done</button></div> : <form onSubmit={submit} className="admission-form"><label>Parent / guardian name<input required value={form.parentName} onChange={(event) => setForm({ ...form, parentName: event.target.value })} placeholder="Your full name" /></label><div className="form-two-col"><label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" /></label><label>Phone number<input required type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+91 98765 43210" /></label></div><div className="form-two-col"><label>Student's name<input required value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder="Student's full name" /></label><label>Grade applying for<select required value={form.grade} onChange={(event) => setForm({ ...form, grade: event.target.value })}><option value="">Select a grade</option>{["Kindergarten", "Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5", "Grade 6", "Grade 7", "Grade 8", "Grade 9"].map((grade) => <option key={grade}>{grade}</option>)}</select></label></div>{status === "error" && <div className="form-error" role="alert">{error}</div>}<button className="button button-primary modal-submit" disabled={status === "sending"}>{status === "sending" ? "Sending enquiry..." : <>Send my enquiry <ArrowRight size={15} /></>}</button><span className="privacy-note">Your details stay with our admissions team. No spam, ever.</span></form>}</section></div>;
+}
+
+export default App;
