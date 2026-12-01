@@ -57,6 +57,46 @@ public sealed record AttendanceResponse(
     string? CheckInPhotoFileId,
     string? BranchCode = null);
 
+public sealed record HrmsEmployeeOption(
+    string AccountId,
+    string DisplayName,
+    string Username,
+    string Role,
+    string? BranchCode);
+
+public sealed record HrmsAbsentEmployee(
+    string AccountId,
+    string DisplayName,
+    string Role,
+    string? BranchCode);
+
+public sealed record HrmsDailyTrendPoint(
+    string Date,
+    string Label,
+    int Present,
+    int Late,
+    int Absent);
+
+public sealed record HrmsDashboardResponse(
+    string Date,
+    int TotalEmployees,
+    int PunchedCount,
+    int PresentCount,
+    int AbsentCount,
+    int LateCount,
+    IReadOnlyList<AttendanceResponse> PunchedEmployees,
+    IReadOnlyList<HrmsAbsentEmployee> AbsentEmployees,
+    IReadOnlyList<AttendanceResponse> LateEmployees,
+    IReadOnlyList<HrmsDailyTrendPoint> WeeklyTrend,
+    IReadOnlyList<HrmsEmployeeOption> Employees);
+
+public sealed record PagedAttendanceResponse(
+    IReadOnlyList<AttendanceResponse> Items,
+    int TotalCount,
+    int Page,
+    int PageSize,
+    int TotalPages);
+
 /// <summary>Teacher leave application.</summary>
 public sealed record CreateLeaveRequest(
     string LeaveType,

@@ -23,6 +23,7 @@ import {
   DoubtScreen,
   HrmsScreen,
   LeaveApplicationScreen,
+  MobileModuleDashboard,
   TeacherAttendanceHistoryScreen,
   TeacherAttendanceScreen,
   TeacherProfileScreen,
@@ -492,7 +493,8 @@ function ModuleScreen({ module, navigation, onOpenPage }) {
     <PageScroll>
       <Text style={styles.eyebrow}>GREENFIELD ERP · {module.label.toUpperCase()}</Text>
       <Text style={styles.pageTitle}>{module.label} workspace</Text>
-      <Text style={styles.bodyText}>Choose an area below to manage its records.</Text>
+      <Text style={styles.bodyText}>Live overview and module tools.</Text>
+      <MobileModuleDashboard moduleId={module.id} />
       {navigation.map((group) => (
         <View key={group.label || group.id} style={styles.menuGroup}>
           {!!group.label && <Text style={styles.groupTitle}>{group.label}</Text>}
@@ -1540,7 +1542,7 @@ function PortalScreen({ role, account, onLogin, onLogout, onBack }) {
   const links = teacher ? [
     "My profile",
     "Mark attendance",
-    "Attendance history",
+    "Show attendance status",
     "Upload lesson video",
     "Add class notes",
     "Assign homework",
@@ -1565,7 +1567,7 @@ function PortalScreen({ role, account, onLogin, onLogout, onBack }) {
   const goBack = () => setSection("Dashboard");
   if (teacher && section === "My profile") return <TeacherProfileScreen onBack={goBack} />;
   if (teacher && section === "Mark attendance") return <TeacherAttendanceScreen onBack={goBack} />;
-  if (teacher && section === "Attendance history") return <TeacherAttendanceHistoryScreen onBack={goBack} />;
+  if (teacher && section === "Show attendance status") return <TeacherAttendanceHistoryScreen onBack={goBack} />;
   if (teacher && section === "Upload lesson video") {
     return <RecordedLessonsScreen page={getMobilePage("lms", "recorded-lessons")} onBack={goBack} mode="teacher" account={account} />;
   }

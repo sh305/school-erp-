@@ -173,7 +173,7 @@ export function getMobileNavigation(moduleId) {
       menuGroup("Attendance", [
         page("hrms-geofence", "School geofence", [], "map"),
         page("hrms-attendance-policy", "Late-arrival rule", [], "clock"),
-        page("hrms-attendance-report", "Teacher attendance report", [], "report"),
+        page("hrms-attendance-report", "Staff attendance history", [], "report"),
       ]),
       menuGroup("Teacher & payroll", [
         page("hrms-profile-approvals", "Teacher profile approvals", [], "profile"),

@@ -147,6 +147,16 @@ const styles = StyleSheet.create({
   tabGlyph: { color: "#91a099", fontSize: 19, lineHeight: 22, fontWeight: "600" },
   tabLabel: { color: "#718079", fontSize: 10, fontWeight: "600", marginTop: 1 },
   tabSelected: { color: "#216653", fontWeight: "800" },
+  dashStatGrid: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", marginBottom: 10 },
+  dashStatCard: { width: "48.5%", padding: 11, borderRadius: 12, borderWidth: 1, borderColor: "#e3e9e4", backgroundColor: "#f8faf8", marginBottom: 8 },
+  dashStatCardActive: { borderColor: "#216653", backgroundColor: "#eaf4ef" },
+  dashStatValue: { color: "#18332d", fontSize: 21, fontWeight: "800", marginTop: 4 },
+  dashDetailRow: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: "#edf0ed" },
+  mobileBarRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 7 },
+  mobileBarLabel: { width: 88, color: "#55766a", fontSize: 11, fontWeight: "600" },
+  mobileBarTrack: { flex: 1, height: 9, borderRadius: 6, backgroundColor: "#ecf2ed", overflow: "hidden" },
+  mobileBarFill: { height: 9, borderRadius: 6, backgroundColor: "#216653" },
+  mobileBarCount: { width: 28, textAlign: "right", color: "#18332d", fontSize: 11, fontWeight: "700" },
 });
 
 export default styles;

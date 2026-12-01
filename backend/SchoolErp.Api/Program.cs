@@ -164,6 +164,189 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         }
     });
 });
+app.MapGet("/api/erp/module-dashboard/{moduleId}", async (
+    string moduleId,
+    HttpContext httpContext,
+    ClaimsPrincipal user,
+    IMongoDatabase database,
+    CancellationToken cancellationToken) =>
+{
+    if (!IsSchoolAdministrator(user))
+    {
+        return Results.Forbid();
+    }
+
+    var branchCode = (httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault() ?? string.Empty).Trim();
+    var filterByBranch = !string.IsNullOrEmpty(branchCode) && !branchCode.Equals("ALL", StringComparison.OrdinalIgnoreCase);
+
+    var moduleScreenGroups = new Dictionary<string, (string ScreenId, string Label)[]>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["setup"] = [
+            ("setup-organization-profile", "School profile"),
+            ("setup-branch-master", "Branches"),
+            ("setup-academic-session", "Academic years"),
+            ("setup-classes-sections", "Classes"),
+            ("setup-subjects-streams", "Subjects"),
+            ("setup-working-days", "Holidays"),
+        ],
+        ["admissions"] = [
+            ("enquiry-inbox", "Enquiries"),
+            ("applications", "Applications"),
+            ("student-directory", "Students"),
+            ("guardians-contacts", "Guardians"),
+            ("transfers-alumni", "Transfers"),
+        ],
+        ["finance"] = [
+            ("fee-structures", "Fee plans"),
+            ("fee-collection", "Fee receipts"),
+            ("dues-reminders", "Pending dues"),
+            ("scholarships", "Scholarships"),
+            ("expenses", "Expenses"),
+        ],
+        ["lms"] = [
+            ("classes-sections", "Classes"),
+            ("subjects", "Subjects"),
+            ("study-materials", "Study notes"),
+            ("homework-assignments", "Homework"),
+            ("question-bank", "Question bank"),
+            ("examinations", "Exams"),
+            ("exam-results", "Results"),
+        ],
+        ["hrms"] = [
+            ("employees", "Staff directory"),
+            ("departments-designations", "Departments"),
+            ("leave-requests", "Leave requests"),
+            ("salary-structures", "Salary plans"),
+            ("payroll-processing", "Payroll"),
+        ],
+        ["communication"] = [
+            ("notices", "Notices"),
+            ("events-calendar", "Events"),
+            ("parent-messages", "Messages"),
+        ],
+        ["transport"] = [
+            ("transport-vehicles", "Vehicles"),
+            ("transport-routes", "Routes"),
+            ("transport-student-allocation", "Allocations"),
+            ("transport-trip-log", "Trip logs"),
+        ],
+        ["library"] = [
+            ("library-catalogue", "Books"),
+            ("library-members", "Members"),
+            ("library-issue", "Issued"),
+            ("library-policies", "Rules"),
+            ("library-reports", "Overdue"),
+        ],
+        ["hostel"] = [
+            ("hostel-house-master", "Hostels"),
+            ("hostel-room-master", "Rooms"),
+            ("hostel-allotment", "Allotments"),
+            ("hostel-roll-call", "Roll call"),
+            ("hostel-mess", "Mess & notices"),
+        ],
+        ["user-management"] = [
+            ("user-accounts", "Users"),
+            ("roles-permissions", "Roles"),
+            ("role-menu-permissions", "Permissions"),
+            ("user-branch-access", "Branch access"),
+            ("security-audit-logs", "Audit logs"),
+        ],
+    };
+
+    var globalModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "setup-organization-profile", "setup-branch-master", "setup-academic-session",
+        "setup-system-preferences", "setup-subjects-streams", "roles-permissions",
+        "role-menu-permissions", "user-accounts", "user-branch-access", "security-audit-logs"
+    };
+
+    var screens = moduleScreenGroups.TryGetValue(moduleId, out var found)
+        ? found
+        : Array.Empty<(string ScreenId, string Label)>();
+    var screenIds = screens.Select(s => s.ScreenId).ToArray();
+
+    var recordsCollection = database.GetCollection<ErpRecord>("erpRecords");
+    var filter = Builders<ErpRecord>.Filter.In(r => r.ModuleId, screenIds);
+    if (filterByBranch)
+    {
+        var branchUpper = branchCode.ToUpperInvariant();
+        filter &= Builders<ErpRecord>.Filter.Or(
+            Builders<ErpRecord>.Filter.In(r => r.ModuleId, globalModules),
+            Builders<ErpRecord>.Filter.Eq(r => r.BranchCode, branchUpper),
+            Builders<ErpRecord>.Filter.Eq(r => r.BranchCode, null),
+            Builders<ErpRecord>.Filter.Eq(r => r.BranchCode, string.Empty));
+    }
+
+    var records = await recordsCollection.Find(filter)
+        .SortByDescending(r => r.UpdatedAtUtc)
+        .Limit(2000)
+        .ToListAsync(cancellationToken);
+
+    var countsByScreen = records
+        .GroupBy(r => r.ModuleId, StringComparer.OrdinalIgnoreCase)
+        .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
+    var series = screens
+        .Select(s => new { label = s.Label, count = countsByScreen.GetValueOrDefault(s.ScreenId, 0) })
+        .ToList();
+
+    if (moduleId.Equals("lms", StringComparison.OrdinalIgnoreCase))
+    {
+        var videoCount = (int)await database.GetCollection<BsonDocument>("recordedLessons.files")
+            .CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty, cancellationToken: cancellationToken);
+        series.Add(new { label = "Video lessons", count = videoCount });
+    }
+    if (moduleId.Equals("admissions", StringComparison.OrdinalIgnoreCase))
+    {
+        var publicEnquiries = (int)await database.GetCollection<AdmissionEnquiry>("admissionEnquiries")
+            .CountDocumentsAsync(FilterDefinition<AdmissionEnquiry>.Empty, cancellationToken: cancellationToken);
+        if (publicEnquiries > 0)
+        {
+            series.Add(new { label = "Web enquiries", count = publicEnquiries });
+        }
+    }
+
+    var totalRecords = series.Sum(s => s.count);
+    var activeCount = records.Count(r =>
+        r.Status.Equals("Active", StringComparison.OrdinalIgnoreCase) ||
+        r.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase) ||
+        r.Status.Equals("Completed", StringComparison.OrdinalIgnoreCase));
+    var pendingCount = records.Count(r =>
+        r.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase) ||
+        r.Status.Equals("New", StringComparison.OrdinalIgnoreCase));
+
+    var statusBreakdown = records
+        .GroupBy(r => string.IsNullOrWhiteSpace(r.Status) ? "Active" : r.Status.Trim())
+        .Select(g => new { label = g.Key, count = g.Count() })
+        .OrderByDescending(g => g.count)
+        .Take(5)
+        .ToList();
+
+    var recent = records
+        .Take(5)
+        .Select(r => new
+        {
+            id = r.Id,
+            title = r.Title,
+            moduleId = r.ModuleId,
+            status = r.Status,
+            updatedAtUtc = r.UpdatedAtUtc
+        })
+        .ToList();
+
+    return Results.Ok(new
+    {
+        moduleId,
+        totalRecords,
+        activeCount,
+        pendingCount,
+        screensConfigured = series.Count(s => s.count > 0),
+        totalScreens = series.Count,
+        series,
+        statusBreakdown,
+        recent
+    });
+});
 app.MapAuthEndpoints();
 app.MapHrmsEndpoints();
 app.MapQuizEndpoints();

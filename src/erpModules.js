@@ -253,6 +253,11 @@ export const erpNavigation = [
           field("checkOut", "Check-out time"),
           field("status", "Attendance status"),
         ]),
+        item("hrms-attendance-history", "Staff attendance history", "reports", [
+          field("employeeName", "Employee"),
+          field("fromDate", "From date", "date"),
+          field("toDate", "To date", "date"),
+        ]),
         item("hrms-geofence", "Attendance geofence (Map)", "attendance", [
           field("branchCode", "Branch / school"),
           field("latitude", "Latitude", "number", true),

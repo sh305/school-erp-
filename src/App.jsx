@@ -626,7 +626,76 @@ function ModuleLauncher({ account, erpContext, activeBranch, onChangeBranch, onS
   );
 }
 
+function formatPunchTime(isoString) {
+  if (!isoString) return "—";
+  return new Date(isoString).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function todayIsoDate() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function monthStartIsoDate() {
+  return `${todayIsoDate().slice(0, 7)}-01`;
+}
+
+function DonutChart({ segments, centerValue, centerLabel }) {
+  const total = segments.reduce((sum, seg) => sum + seg.value, 0);
+  const radius = 44;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+
+  return (
+    <div className="donut-chart-wrap">
+      <svg viewBox="0 0 120 120" className="donut-svg" aria-hidden="true">
+        <circle cx="60" cy="60" r={radius} fill="none" stroke="#e9efea" strokeWidth="14" />
+        {total > 0 && segments.map((seg) => {
+          const slice = (seg.value / total) * circumference;
+          const dashArray = `${slice} ${circumference - slice}`;
+          const dashOffset = -offset;
+          offset += slice;
+          return (
+            <circle
+              key={seg.label}
+              cx="60"
+              cy="60"
+              r={radius}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth="14"
+              strokeDasharray={dashArray}
+              strokeDashoffset={dashOffset}
+              transform="rotate(-90 60 60)"
+              strokeLinecap="butt"
+            />
+          );
+        })}
+        <text x="60" y="57" textAnchor="middle" className="donut-center-value">{centerValue}</text>
+        <text x="60" y="73" textAnchor="middle" className="donut-center-label">{centerLabel}</text>
+      </svg>
+      <div className="donut-legend">
+        {segments.map((seg) => (
+          <div key={seg.label} className="donut-legend-row">
+            <span className="donut-swatch" style={{ backgroundColor: seg.color }} />
+            <span className="donut-legend-name">{seg.label}</span>
+            <strong>{seg.value}</strong>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ModuleOverview({ module, navigation, erpContext, activeBranch, onNavigate }) {
+  const [stats, setStats] = useState(null);
+  const [hrmsDash, setHrmsDash] = useState(null);
+  const [activeDrilldown, setActiveDrilldown] = useState("punched");
+  const [loading, setLoading] = useState(true);
+
   const pages = [];
   function collect(items) {
     for (const entry of items) {
@@ -636,16 +705,254 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
   }
   collect(navigation.flatMap((group) => group.items));
   const schoolName = erpContext?.school?.name || "School ERP";
+  const isHrms = module.id === "hrms";
+
+  async function loadDashboard() {
+    setLoading(true);
+    try {
+      const [modStats, hrmsData] = await Promise.all([
+        apiFetch(`/api/erp/module-dashboard/${module.id}`).then(readApiResponse).catch(() => null),
+        isHrms ? apiFetch("/api/hrms/dashboard").then(readApiResponse).catch(() => null) : Promise.resolve(null),
+      ]);
+      setStats(modStats);
+      setHrmsDash(hrmsData);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadDashboard();
+  }, [module.id, activeBranch]);
+
+  const series = stats?.series || [];
+  const maxSeriesCount = Math.max(1, ...series.map((s) => s.count));
+  const chartColors = ["#216653", "#3a89c9", "#d9822b", "#6e59a5", "#1f8a70", "#c4515c", "#4d6b5e"];
+  const statusList = stats?.statusBreakdown || [];
+  const donutSegments = isHrms && hrmsDash
+    ? [
+      { label: "On time", value: Math.max(0, hrmsDash.presentCount - hrmsDash.lateCount), color: "#216653" },
+      { label: "Late arrival", value: hrmsDash.lateCount, color: "#d9822b" },
+      { label: "Absent", value: hrmsDash.absentCount, color: "#c4515c" },
+    ]
+    : (statusList.length
+      ? statusList.map((item, idx) => ({ label: item.label, value: item.count, color: chartColors[idx % chartColors.length] }))
+      : [{ label: "Configured", value: stats?.screensConfigured || 0, color: "#216653" }, { label: "Empty", value: Math.max(0, (stats?.totalScreens || 1) - (stats?.screensConfigured || 0)), color: "#dce5de" }]);
+
+  const hrmsCards = hrmsDash ? [
+    { key: "punched", label: "Punched today", value: hrmsDash.punchedCount, note: `Out of ${hrmsDash.totalEmployees} staff · Click to view`, tone: "green" },
+    { key: "present", label: "Present today", value: hrmsDash.presentCount, note: hrmsDash.totalEmployees ? `${Math.round((hrmsDash.presentCount / hrmsDash.totalEmployees) * 100)}% attendance rate` : "Click for punch times", tone: "blue" },
+    { key: "absent", label: "Absent today", value: hrmsDash.absentCount, note: "Not punched in yet · Click to view", tone: "lilac" },
+    { key: "late", label: "Late arrivals", value: hrmsDash.lateCount, note: "Arrived after grace time · Click to view", tone: "peach" },
+  ] : [];
+
+  const maxWeekly = Math.max(1, ...(hrmsDash?.weeklyTrend || []).map((day) => day.present + day.absent));
+
   return (
     <>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">{schoolName.toUpperCase()} · {module.label.toUpperCase()}</p>
-          <h1>{module.label}</h1>
+          <p className="eyebrow">{schoolName.toUpperCase()} · {module.label.toUpperCase()} DASHBOARD</p>
+          <h1>{module.label} overview</h1>
           <p className="welcome-subtitle">
-            {activeBranch === "ALL" ? "Viewing all branches." : `Active branch: ${activeBranch}.`} Pick a screen below to add or view records.
+            {activeBranch === "ALL" ? "Viewing all branches." : `Active branch: ${activeBranch}.`} Live summary, charts, and quick actions.
           </p>
         </div>
+        <div className="welcome-actions">
+          <button className="button button-outline" onClick={loadDashboard}><RefreshCw size={14} /> Refresh</button>
+          {isHrms && (
+            <button className="button button-primary" onClick={() => onNavigate("Staff attendance history")}>
+              <Clock3 size={15} /> Staff attendance history
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isHrms && hrmsDash ? (
+        <>
+          <section className="stats-grid">
+            {hrmsCards.map((card) => (
+              <button
+                key={card.key}
+                type="button"
+                className={`stat-card stat-card-clickable ${activeDrilldown === card.key ? "stat-card-selected" : ""}`}
+                onClick={() => setActiveDrilldown(card.key)}
+              >
+                <div className="stat-top">
+                  <span>{card.label}</span>
+                  <span className={`stat-icon icon-${card.tone}`}><Users size={17} /></span>
+                </div>
+                <strong className="stat-value">{card.value}</strong>
+                <div className="stat-note"><ArrowUpRight size={13} /> {card.note}</div>
+              </button>
+            ))}
+          </section>
+
+          <section className="panel hrms-drilldown-panel">
+            <div className="panel-heading">
+              <div>
+                <p className="eyebrow">TODAY ({hrmsDash.date}) · CLICKABLE ATTENDANCE DETAILS</p>
+                <h2>
+                  {activeDrilldown === "punched" && `Employees who punched today (${hrmsDash.punchedEmployees.length})`}
+                  {activeDrilldown === "present" && `Present employees today (${hrmsDash.punchedEmployees.length})`}
+                  {activeDrilldown === "absent" && `Absent employees today (${hrmsDash.absentEmployees.length})`}
+                  {activeDrilldown === "late" && `Late arrivals today (${hrmsDash.lateEmployees.length})`}
+                </h2>
+              </div>
+              <div className="drilldown-tabs">
+                {[
+                  ["punched", `Punched (${hrmsDash.punchedCount})`],
+                  ["present", `Present (${hrmsDash.presentCount})`],
+                  ["absent", `Absent (${hrmsDash.absentCount})`],
+                  ["late", `Late (${hrmsDash.lateCount})`],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`role-chip ${activeDrilldown === key ? "role-chip-active" : ""}`}
+                    onClick={() => setActiveDrilldown(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="table-scroll">
+              {activeDrilldown === "absent" ? (
+                <table>
+                  <thead><tr><th>EMPLOYEE</th><th>ROLE</th><th>BRANCH</th><th>STATUS</th></tr></thead>
+                  <tbody>
+                    {hrmsDash.absentEmployees.map((emp) => (
+                      <tr key={emp.accountId}>
+                        <td><strong className="record-title">{emp.displayName}</strong></td>
+                        <td>{emp.role}</td>
+                        <td>{emp.branchCode || "Default"}</td>
+                        <td><span className="badge badge-amber"><i />Absent today</span></td>
+                      </tr>
+                    ))}
+                    {!hrmsDash.absentEmployees.length && <tr><td className="empty-row" colSpan="4">All staff members have punched in today.</td></tr>}
+                  </tbody>
+                </table>
+              ) : (
+                <table>
+                  <thead><tr><th>EMPLOYEE</th><th>PUNCH IN</th><th>PUNCH OUT</th><th>LATE STATUS</th><th>BRANCH</th></tr></thead>
+                  <tbody>
+                    {(activeDrilldown === "late" ? hrmsDash.lateEmployees : hrmsDash.punchedEmployees).map((row) => (
+                      <tr key={row.id}>
+                        <td><strong className="record-title">{row.teacherName}</strong></td>
+                        <td>{formatPunchTime(row.checkInAt)}</td>
+                        <td>{row.checkOutAt ? formatPunchTime(row.checkOutAt) : "Not checked out"}</td>
+                        <td>
+                          {row.lateMinutes > 0
+                            ? <span className="badge badge-amber"><i />{row.lateMinutes} min late</span>
+                            : <span className="badge badge-green"><i />On time</span>}
+                        </td>
+                        <td>{row.branchCode || "school"}</td>
+                      </tr>
+                    ))}
+                    {!(activeDrilldown === "late" ? hrmsDash.lateEmployees : hrmsDash.punchedEmployees).length && (
+                      <tr><td className="empty-row" colSpan="5">{activeDrilldown === "late" ? "No late arrivals today." : "No punches recorded today yet."}</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </section>
+
+          <section className="dashboard-grid">
+            <div className="panel">
+              <div className="panel-heading"><div><p className="eyebrow">7-DAY ATTENDANCE TREND</p><h2>Daily staff attendance</h2></div></div>
+              <div className="module-bar-chart">
+                {(hrmsDash.weeklyTrend || []).map((day) => {
+                  const presentHeight = Math.round((day.present / maxWeekly) * 100);
+                  const lateHeight = Math.round((day.late / maxWeekly) * 100);
+                  return (
+                    <div className="mod-bar-col" key={day.date}>
+                      <span className="mod-bar-count">{day.present}</span>
+                      <div className="mod-bar-track">
+                        <span className="mod-bar-fill" style={{ height: `${presentHeight}%`, backgroundColor: "#216653" }} title={`Present: ${day.present}`} />
+                        {day.late > 0 && <span className="mod-bar-late" style={{ height: `${lateHeight}%` }} title={`Late: ${day.late}`} />}
+                      </div>
+                      <span className="mod-bar-label">{day.label}</span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="chart-legend"><span><i className="legend-green" /> Present</span><span><i className="legend-amber" /> Late</span></div>
+            </div>
+            <div className="panel">
+              <div className="panel-heading"><div><p className="eyebrow">TODAY'S BREAKDOWN</p><h2>Staff punch status</h2></div></div>
+              <DonutChart
+                segments={donutSegments}
+                centerValue={String(hrmsDash.totalEmployees)}
+                centerLabel="Total staff"
+              />
+            </div>
+          </section>
+        </>
+      ) : (
+        <>
+          <section className="stats-grid">
+            <StatCard label="Total records" value={loading ? "…" : String(stats?.totalRecords ?? 0)} note={`Across ${module.label}`} icon={menuIcons[module.icon] ?? BookOpen} tone="green" trend="up" />
+            <StatCard label="Active / approved" value={loading ? "…" : String(stats?.activeCount ?? 0)} note="Ready in system" icon={Check} tone="blue" trend="neutral" />
+            <StatCard label="Pending / new" value={loading ? "…" : String(stats?.pendingCount ?? 0)} note="Waiting action" icon={Clock3} tone="peach" trend="neutral" />
+            <StatCard label="Active screens" value={loading ? "…" : `${stats?.screensConfigured ?? 0}/${stats?.totalScreens ?? pages.length}`} note="Screens with data" icon={LayoutDashboard} tone="lilac" trend="up" />
+          </section>
+
+          <section className="dashboard-grid">
+            <div className="panel">
+              <div className="panel-heading">
+                <div><p className="eyebrow">MODULE ANALYTICS</p><h2>{module.label} records by area</h2></div>
+              </div>
+              <div className="module-bar-chart">
+                {series.map((bar, idx) => (
+                  <div className="mod-bar-col" key={bar.label}>
+                    <span className="mod-bar-count">{bar.count}</span>
+                    <div className="mod-bar-track">
+                      <span
+                        className="mod-bar-fill"
+                        style={{
+                          height: `${bar.count > 0 ? Math.max(10, Math.round((bar.count / maxSeriesCount) * 100)) : 4}%`,
+                          backgroundColor: chartColors[idx % chartColors.length],
+                          opacity: bar.count > 0 ? 1 : 0.25,
+                        }}
+                      />
+                    </div>
+                    <span className="mod-bar-label" title={bar.label}>{bar.label}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="panel">
+              <div className="panel-heading">
+                <div><p className="eyebrow">DISTRIBUTION</p><h2>Status breakdown</h2></div>
+              </div>
+              <DonutChart
+                segments={donutSegments}
+                centerValue={String(stats?.totalRecords ?? 0)}
+                centerLabel="Records"
+              />
+            </div>
+          </section>
+
+          {stats?.recent?.length > 0 && (
+            <section className="panel recent-activity-panel">
+              <div className="panel-heading"><div><p className="eyebrow">RECENT UPDATES</p><h2>Latest records in {module.label}</h2></div></div>
+              <div className="recent-list">
+                {stats.recent.map((item) => (
+                  <div key={item.id} className="recent-row">
+                    <div><strong>{item.title}</strong><small>{item.moduleId.replaceAll("-", " ")}</small></div>
+                    <span className="badge badge-green"><i />{item.status || "Active"}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+
+      <div className="module-shortcuts-head">
+        <h3>Quick access screens</h3>
       </div>
       <section className="module-shortcut-grid">
         {pages.map((page) => {
@@ -847,6 +1154,9 @@ function ModulePage({ title, moduleId, erpContext, activeBranch, dynamicOptions,
   }
   if (module.id === "hrms-geofence") {
     return <GeofenceMapPage erpContext={erpContext} activeBranch={activeBranch} />;
+  }
+  if (module.id === "hrms-attendance-history") {
+    return <StaffAttendanceHistoryPage activeBranch={activeBranch} />;
   }
   if (module.id === "recorded-lessons") {
     return <RecordedLessonsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} />;
@@ -1577,6 +1887,141 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
   );
 }
 
+function StaffAttendanceHistoryPage({ activeBranch }) {
+  const [employees, setEmployees] = useState([]);
+  const [accountId, setAccountId] = useState("");
+  const [fromDate, setFromDate] = useState(monthStartIsoDate);
+  const [toDate, setToDate] = useState(todayIsoDate);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [history, setHistory] = useState({ items: [], totalCount: 0, page: 1, pageSize: 10, totalPages: 1 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    apiFetch("/api/hrms/dashboard")
+      .then(readApiResponse)
+      .then((data) => setEmployees(data?.employees || []))
+      .catch(() => {});
+  }, [activeBranch]);
+
+  async function loadHistory(nextPage = page, nextSize = pageSize) {
+    setLoading(true);
+    setError("");
+    try {
+      const params = new URLSearchParams({
+        fromDate,
+        toDate,
+        page: String(nextPage),
+        pageSize: String(nextSize),
+      });
+      if (accountId) params.set("accountId", accountId);
+      const data = await readApiResponse(await apiFetch(`/api/hrms/attendance/history?${params.toString()}`));
+      setHistory(data);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadHistory(page, pageSize);
+  }, [page, pageSize, activeBranch]);
+
+  function handleSearch(event) {
+    event.preventDefault();
+    if (page !== 1) setPage(1);
+    else loadHistory(1, pageSize);
+  }
+
+  const startRow = history.totalCount === 0 ? 0 : (history.page - 1) * history.pageSize + 1;
+  const endRow = Math.min(history.page * history.pageSize, history.totalCount);
+
+  return (
+    <>
+      <div className="page-title-row">
+        <div>
+          <p className="eyebrow">HR & PAYROLL · PRINCIPAL REPORT</p>
+          <h1>Staff attendance history</h1>
+          <p className="welcome-subtitle">Select an employee and date range to view punch-in, punch-out, and late arrival details.</p>
+        </div>
+      </div>
+
+      <form className="panel rbac-filter-panel history-filter-panel" onSubmit={handleSearch}>
+        <label>
+          Employee
+          <select value={accountId} onChange={(event) => setAccountId(event.target.value)}>
+            <option value="">All employees</option>
+            {employees.filter((emp) => !emp.accountId.startsWith("emp:")).map((emp) => (
+              <option key={emp.accountId} value={emp.accountId}>
+                {emp.displayName} ({emp.role}{emp.branchCode ? ` · ${emp.branchCode}` : ""})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          From date
+          <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} required />
+        </label>
+        <label>
+          To date
+          <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} required />
+        </label>
+        <label>
+          Per page
+          <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
+            <option value={10}>10</option>
+            <option value={20}>20</option>
+            <option value={50}>50</option>
+          </select>
+        </label>
+        <button type="submit" className="button button-primary"><Search size={14} /> Search</button>
+      </form>
+
+      {error && <div className="module-error" role="alert">{error}</div>}
+
+      <div className="panel table-panel">
+        <div className="table-toolbar">
+          <div className="table-tabs"><button className="table-tab-active">Attendance log <span>{history.totalCount}</span></button></div>
+          <div className="table-actions"><button type="button" className="filter-button" onClick={() => loadHistory(page, pageSize)}><RefreshCw size={14} /> Refresh</button></div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>EMPLOYEE</th><th>DATE</th><th>PUNCH IN</th><th>PUNCH OUT</th><th>LATE ARRIVAL</th><th>BRANCH</th></tr></thead>
+            <tbody>
+              {history.items.map((row) => (
+                <tr key={row.id}>
+                  <td><strong className="record-title">{row.teacherName}</strong></td>
+                  <td>{row.date}</td>
+                  <td>{formatPunchTime(row.checkInAt)}</td>
+                  <td>{row.checkOutAt ? formatPunchTime(row.checkOutAt) : "Not checked out"}</td>
+                  <td>
+                    {row.lateMinutes > 0
+                      ? <span className="badge badge-amber"><i />{row.lateMinutes} min late</span>
+                      : <span className="badge badge-green"><i />On time</span>}
+                  </td>
+                  <td>{row.branchCode || "school"}</td>
+                </tr>
+              ))}
+              {!loading && !history.items.length && <tr><td className="empty-row" colSpan="6">No attendance punches found for this selection.</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="6">Loading attendance history…</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <div className="table-pagination">
+          <span>Showing <strong>{startRow}–{endRow}</strong> of <strong>{history.totalCount}</strong> records</span>
+          <div className="pagination-controls">
+            <button type="button" disabled={history.page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+            <span className="pagination-page-label">Page {history.page} of {history.totalPages}</span>
+            <button type="button" disabled={history.page >= history.totalPages} onClick={() => setPage((p) => Math.min(history.totalPages, p + 1))}>Next</button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function parseCoordinatesFromInput(text) {
   const match = text.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
   if (!match) return null;
@@ -2170,6 +2615,93 @@ function PublicSite({ onDashboard, onApply, onRole }) {
   );
 }
 
+function TeacherAttendanceStatusView() {
+  const [fromDate, setFromDate] = useState(monthStartIsoDate);
+  const [toDate, setToDate] = useState(todayIsoDate);
+  const [page, setPage] = useState(1);
+  const [history, setHistory] = useState({ items: [], totalCount: 0, page: 1, pageSize: 10, totalPages: 1 });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  async function loadMyHistory(nextPage = page) {
+    setLoading(true);
+    setError("");
+    try {
+      const params = new URLSearchParams({
+        fromDate,
+        toDate,
+        page: String(nextPage),
+        pageSize: "10",
+      });
+      setHistory(await readApiResponse(await apiFetch(`/api/hrms/attendance/history?${params.toString()}`)));
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadMyHistory(page);
+  }, [page]);
+
+  function handleSearch(event) {
+    event.preventDefault();
+    if (page !== 1) setPage(1);
+    else loadMyHistory(1);
+  }
+
+  return (
+    <>
+      <form className="panel rbac-filter-panel teacher-attendance-filter" onSubmit={handleSearch}>
+        <label>
+          From date
+          <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} required />
+        </label>
+        <label>
+          To date
+          <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} required />
+        </label>
+        <button type="submit" className="button button-primary"><Search size={14} /> Search</button>
+      </form>
+      {error && <div className="module-error" role="alert">{error}</div>}
+      <div className="panel table-panel">
+        <div className="table-toolbar">
+          <div className="table-tabs"><button className="table-tab-active">My attendance status <span>{history.totalCount}</span></button></div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>DATE</th><th>PUNCH IN</th><th>PUNCH OUT</th><th>LATE ARRIVAL</th></tr></thead>
+            <tbody>
+              {history.items.map((row) => (
+                <tr key={row.id}>
+                  <td><strong className="record-title">{row.date}</strong></td>
+                  <td>{formatPunchTime(row.checkInAt)}</td>
+                  <td>{row.checkOutAt ? formatPunchTime(row.checkOutAt) : "Not checked out"}</td>
+                  <td>
+                    {row.lateMinutes > 0
+                      ? <span className="badge badge-amber"><i />{row.lateMinutes} min late</span>
+                      : <span className="badge badge-green"><i />On time</span>}
+                  </td>
+                </tr>
+              ))}
+              {!loading && !history.items.length && <tr><td className="empty-row" colSpan="4">No attendance punches found in this date range.</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="4">Loading your attendance…</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <div className="table-pagination">
+          <span>Page <strong>{history.page}</strong> of <strong>{history.totalPages}</strong> ({history.totalCount} records)</span>
+          <div className="pagination-controls">
+            <button type="button" disabled={history.page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+            <button type="button" disabled={history.page >= history.totalPages} onClick={() => setPage((p) => Math.min(history.totalPages, p + 1))}>Next</button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
   const [section, setSection] = useState("Dashboard");
   if (!account || account.role !== role) {
@@ -2183,7 +2715,7 @@ function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
   }
   const isTeacher = role === "Teacher";
   const links = isTeacher
-    ? ["Dashboard", "My classes", "Student attendance", "Homework", "Marks entry", "Timetable", "Leave application"]
+    ? ["Dashboard", "Show attendance status", "My classes", "Student attendance", "Homework", "Marks entry", "Timetable", "Leave application"]
     : ["Dashboard", "My profile", "Attendance", "Fee details", "Exam results", "Homework", "Timetable", "Notices"];
   const pageTitle = section === "Dashboard" ? "Your school day, at a glance." : section;
   const accountClass = account.grade ? `${account.grade}${account.section ? ` · Section ${account.section}` : ""}` : "Class not assigned";
@@ -2192,10 +2724,16 @@ function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
     <div className="portal-shell">
       <header className="portal-header"><Brand /><div className="portal-header-actions"><button className="portal-link" onClick={onWebsite}>Public website <ArrowUpRight size={14} /></button><button className="portal-admin-link" onClick={onAdmin}>School office <ArrowRight size={14} /></button><button className="portal-admin-link" onClick={onLogout}>Sign out <LogOut size={14} /></button></div></header>
       <div className="portal-body">
-        <aside className="portal-sidebar"><p className="eyebrow">{isTeacher ? "TEACHER SPACE" : "STUDENT SPACE"}</p><div className="portal-person"><span className={`avatar ${isTeacher ? "avatar-peach" : "avatar-mint"}`}>{(account.displayName || account.username).slice(0, 2).toUpperCase()}</span><div><strong>{account.displayName}</strong><small>{accountClass}</small></div></div><nav>{links.map((link, index) => <button key={link} className={section === link ? "portal-nav-active" : ""} onClick={() => setSection(link)}>{index === 0 ? <LayoutDashboard size={16} /> : index === 1 ? <BookOpen size={16} /> : index === 2 ? <ClipboardCheck size={16} /> : index === 3 ? <MessageSquareText size={16} /> : index === 4 ? <GraduationCap size={16} /> : index === 5 ? <Clock3 size={16} /> : <CalendarDays size={16} />}{link}</button>)}</nav><div className="portal-sidebar-note"><ShieldCheck size={16} /><span>Signed in securely as {account.username}.</span></div></aside>
+        <aside className="portal-sidebar"><p className="eyebrow">{isTeacher ? "TEACHER SPACE" : "STUDENT SPACE"}</p><div className="portal-person"><span className={`avatar ${isTeacher ? "avatar-peach" : "avatar-mint"}`}>{(account.displayName || account.username).slice(0, 2).toUpperCase()}</span><div><strong>{account.displayName}</strong><small>{accountClass}</small></div></div><nav>{links.map((link, index) => <button key={link} className={section === link ? "portal-nav-active" : ""} onClick={() => setSection(link)}>{index === 0 ? <LayoutDashboard size={16} /> : index === 1 ? <Clock3 size={16} /> : index === 2 ? <ClipboardCheck size={16} /> : index === 3 ? <MessageSquareText size={16} /> : index === 4 ? <GraduationCap size={16} /> : index === 5 ? <BookOpen size={16} /> : <CalendarDays size={16} />}{link}</button>)}</nav><div className="portal-sidebar-note"><ShieldCheck size={16} /><span>Signed in securely as {account.username}.</span></div></aside>
         <main className="portal-main"><div className="portal-main-top"><span>{isTeacher ? "TEACHER PORTAL" : "STUDENT PORTAL"} <ChevronRight size={13} /> {section}</span></div><div className="portal-content"><p className="eyebrow">{account.role.toUpperCase()} · AUTHENTICATED</p><h1>{pageTitle}</h1><p className="welcome-subtitle">{accountClass}</p>
-          <div className="portal-welcome"><div><p className="eyebrow">WELCOME, {account.displayName.toUpperCase()}</p><h2>{isTeacher ? "Your teacher account is active." : "Your student account is active."}</h2><p>Sign-in and access are verified by the school API. Learning and HRMS workflows are currently available in the school mobile app.</p></div><span className="portal-welcome-icon">{isTeacher ? <BookOpen size={27} /> : <Sparkles size={26} />}</span></div>
-          <section className="panel portal-table-panel"><div className="panel-heading"><div><p className="eyebrow">SCHOOL ACCOUNT</p><h2>{section === "Dashboard" ? "Account details" : section}</h2></div></div><div className="portal-list"><div className="portal-list-row"><span className="portal-list-icon"><ShieldCheck size={16} /></span><div><strong>{account.displayName}</strong><small>{account.username}</small></div><span className="portal-row-detail">{accountClass}</span></div></div></section>
+          {isTeacher && section === "Show attendance status" ? (
+            <TeacherAttendanceStatusView />
+          ) : (
+            <>
+              <div className="portal-welcome"><div><p className="eyebrow">WELCOME, {account.displayName.toUpperCase()}</p><h2>{isTeacher ? "Your teacher account is active." : "Your student account is active."}</h2><p>Use Show attendance status in the menu to check your punch-in, punch-out, and late minutes, or open the mobile app for camera/GPS check-in.</p></div><span className="portal-welcome-icon">{isTeacher ? <BookOpen size={27} /> : <Sparkles size={26} />}</span></div>
+              <section className="panel portal-table-panel"><div className="panel-heading"><div><p className="eyebrow">SCHOOL ACCOUNT</p><h2>{section === "Dashboard" ? "Account details" : section}</h2></div></div><div className="portal-list"><div className="portal-list-row"><span className="portal-list-icon"><ShieldCheck size={16} /></span><div><strong>{account.displayName}</strong><small>{account.username}</small></div><span className="portal-row-detail">{accountClass}</span></div></div></section>
+            </>
+          )}
           <div className="portal-footnote"><ShieldCheck size={15} /><span>Your school account is private. If something doesn't look right, contact the school office.</span></div>
         </div></main>
       </div>

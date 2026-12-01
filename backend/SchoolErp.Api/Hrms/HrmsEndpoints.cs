@@ -174,7 +174,22 @@ public static class HrmsEndpoints
             .Produces(StatusCodes.Status200OK)
             .Produces(StatusCodes.Status404NotFound);
 
+        endpoints.MapGet("/api/hrms/dashboard", async (
+            string? branch,
+            HttpContext httpContext,
+            IHrmsService hrms,
+            CancellationToken cancellationToken) =>
+        {
+            var requestedBranch = branch ?? httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
+            return Results.Ok(await hrms.GetDashboardAsync(requestedBranch, cancellationToken));
+        })
+            .WithName("GetHrmsDashboard")
+            .WithSummary("Get today's HRMS punch, present, absent, and late summary with 7-day trend.")
+            .Produces<HrmsDashboardResponse>()
+            .RequireAuthorization("SchoolAdministrators");
+
         endpoints.MapGet("/api/hrms/attendance", async (
+            string? accountId,
             string? fromDate,
             string? toDate,
             ClaimsPrincipal user,
@@ -189,12 +204,51 @@ public static class HrmsEndpoints
             {
                 return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Dates must use YYYY-MM-DD.");
             }
+            var targetAccountId = IsAdministrator(user) ? accountId : AccountId(user);
             return Results.Ok(await hrms.GetAttendanceAsync(
-                IsAdministrator(user) ? null : AccountId(user), fromDate, toDate, cancellationToken));
+                targetAccountId, fromDate, toDate, cancellationToken));
         })
             .WithName("GetTeacherAttendance")
-            .WithSummary("Search attendance; teachers see only their own records and principals see all.")
+            .WithSummary("Search attendance; teachers see only their own records and principals can filter by employee.")
             .Produces<IReadOnlyList<AttendanceResponse>>()
+            .ProducesProblem(StatusCodes.Status400BadRequest);
+
+        endpoints.MapGet("/api/hrms/attendance/history", async (
+            string? accountId,
+            string? fromDate,
+            string? toDate,
+            int? page,
+            int? pageSize,
+            string? branch,
+            HttpContext httpContext,
+            ClaimsPrincipal user,
+            IHrmsService hrms,
+            CancellationToken cancellationToken) =>
+        {
+            if (!IsAdministrator(user) && !user.IsInRole("Teacher"))
+            {
+                return Results.Forbid();
+            }
+            if (!ValidDateRange(fromDate, toDate))
+            {
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Dates must use YYYY-MM-DD.");
+            }
+            var targetAccountId = IsAdministrator(user) ? accountId : AccountId(user);
+            var requestedBranch = IsAdministrator(user)
+                ? (branch ?? httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault())
+                : null;
+            return Results.Ok(await hrms.GetAttendanceHistoryAsync(
+                targetAccountId,
+                fromDate,
+                toDate,
+                page ?? 1,
+                pageSize ?? 10,
+                requestedBranch,
+                cancellationToken));
+        })
+            .WithName("GetAttendanceHistoryPaged")
+            .WithSummary("Get paginated attendance history with employee and date range filters.")
+            .Produces<PagedAttendanceResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
         endpoints.MapPost("/api/hrms/attendance/check-in", async Task<IResult> (

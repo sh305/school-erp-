@@ -25,11 +25,105 @@ export function HrmsScreen({ page, onBack }) {
   if (page.id === "hrms-geofence") return <GeofenceScreen {...props} />;
   if (page.id === "hrms-attendance-policy") return <LatePolicyScreen {...props} />;
   if (page.id === "hrms-profile-approvals") return <ProfileApprovalsScreen {...props} />;
-  if (page.id === "hrms-attendance-report") return <AttendanceReportScreen {...props} />;
+  if (page.id === "hrms-attendance-report" || page.id === "hrms-attendance-history") return <AttendanceReportScreen {...props} />;
   if (page.id === "hrms-leave-approvals") return <LeaveApprovalsScreen {...props} />;
   if (page.id === "hrms-payroll") return <PayrollScreen {...props} />;
   if (page.id === "hrms-notifications") return <NotificationsScreen {...props} />;
   return <WorkflowPage title={page.label} onBack={onBack}><Text style={styles.bodyText}>This HRMS page is not configured.</Text></WorkflowPage>;
+}
+
+export function MobileModuleDashboard({ moduleId }) {
+  const [stats, setStats] = useState(null);
+  const [hrmsDash, setHrmsDash] = useState(null);
+  const [selectedCard, setSelectedCard] = useState("punched");
+  const isHrms = moduleId === "hrms";
+
+  useEffect(() => {
+    let active = true;
+    apiRequest(`/api/erp/module-dashboard/${moduleId}`)
+      .then((data) => { if (active) setStats(data); })
+      .catch(() => {});
+    if (isHrms) {
+      apiRequest("/api/hrms/dashboard")
+        .then((data) => { if (active) setHrmsDash(data); })
+        .catch(() => {});
+    } else {
+      setHrmsDash(null);
+    }
+    return () => { active = false; };
+  }, [moduleId, isHrms]);
+
+  if (isHrms && hrmsDash) {
+    const cards = [
+      { key: "punched", label: "Punched", value: hrmsDash.punchedCount },
+      { key: "present", label: "Present", value: hrmsDash.presentCount },
+      { key: "absent", label: "Absent", value: hrmsDash.absentCount },
+      { key: "late", label: "Late", value: hrmsDash.lateCount },
+    ];
+    const rows = selectedCard === "absent"
+      ? hrmsDash.absentEmployees
+      : (selectedCard === "late" ? hrmsDash.lateEmployees : hrmsDash.punchedEmployees);
+
+    return (
+      <View style={styles.panel}>
+        <Text style={styles.eyebrow}>TODAY ({hrmsDash.date}) · TAP A CARD</Text>
+        <View style={styles.dashStatGrid}>
+          {cards.map((card) => (
+            <Pressable
+              key={card.key}
+              onPress={() => setSelectedCard(card.key)}
+              style={[styles.dashStatCard, selectedCard === card.key && styles.dashStatCardActive]}
+            >
+              <Text style={styles.cardDetail}>{card.label}</Text>
+              <Text style={styles.dashStatValue}>{card.value}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={styles.subGroupTitle}>
+          {selectedCard === "absent"
+            ? `Absent today (${rows.length})`
+            : selectedCard === "late"
+              ? `Late arrivals today (${rows.length})`
+              : `Punched today (${rows.length})`}
+        </Text>
+        {rows.length === 0 ? (
+          <Text style={styles.cardDetail}>No staff records in this category today.</Text>
+        ) : rows.slice(0, 8).map((row) => (
+          <View key={row.id || row.accountId} style={styles.dashDetailRow}>
+            <Text style={styles.recordTitle}>{row.teacherName || row.displayName}</Text>
+            <Text style={styles.cardDetail}>
+              {selectedCard === "absent"
+                ? `${row.role || "Staff"} · Not punched yet`
+                : `In ${formatTime(row.checkInAt)}${row.checkOutAt ? ` · Out ${formatTime(row.checkOutAt)}` : ""}${row.lateMinutes > 0 ? ` · ${row.lateMinutes}m late` : " · On time"}`}
+            </Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
+
+  if (!stats) return null;
+  const series = stats.series || [];
+  const maxVal = Math.max(1, ...series.map((item) => item.count));
+
+  return (
+    <View style={styles.panel}>
+      <Text style={styles.eyebrow}>MODULE OVERVIEW</Text>
+      <View style={styles.dashStatGrid}>
+        <View style={styles.dashStatCard}><Text style={styles.cardDetail}>Total records</Text><Text style={styles.dashStatValue}>{stats.totalRecords}</Text></View>
+        <View style={styles.dashStatCard}><Text style={styles.cardDetail}>Active</Text><Text style={styles.dashStatValue}>{stats.activeCount}</Text></View>
+      </View>
+      {series.slice(0, 5).map((item) => (
+        <View key={item.label} style={styles.mobileBarRow}>
+          <Text style={styles.mobileBarLabel} numberOfLines={1}>{item.label}</Text>
+          <View style={styles.mobileBarTrack}>
+            <View style={[styles.mobileBarFill, { width: `${item.count > 0 ? Math.max(8, Math.round((item.count / maxVal) * 100)) : 2}%` }]} />
+          </View>
+          <Text style={styles.mobileBarCount}>{item.count}</Text>
+        </View>
+      ))}
+    </View>
+  );
 }
 
 export function TeacherProfileScreen({ onBack }) {
@@ -299,7 +393,7 @@ export function TeacherAttendanceScreen({ onBack }) {
 }
 
 export function TeacherAttendanceHistoryScreen({ onBack }) {
-  return <AttendanceList title="My attendance" endpoint="/api/hrms/attendance" onBack={onBack} />;
+  return <AttendanceList title="Show attendance status" endpoint="/api/hrms/attendance" onBack={onBack} />;
 }
 
 export function LeaveApplicationScreen({ role, onBack }) {
@@ -811,17 +905,27 @@ function ProfileApprovalsScreen({ onBack }) {
 }
 
 function AttendanceReportScreen({ onBack }) {
+  const [employees, setEmployees] = useState([]);
+  const [selectedAccountId, setSelectedAccountId] = useState("");
   const [fromDate, setFromDate] = useState(localDate().slice(0, 7) + "-01");
   const [toDate, setToDate] = useState(localDate());
-  const [records, setRecords] = useState([]);
+  const [page, setPage] = useState(1);
+  const [history, setHistory] = useState({ items: [], totalCount: 0, page: 1, pageSize: 10, totalPages: 1 });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function search() {
+  useEffect(() => {
+    apiRequest("/api/hrms/dashboard")
+      .then((data) => setEmployees((data?.employees || []).filter((e) => !e.accountId.startsWith("emp:"))))
+      .catch(() => {});
+  }, []);
+
+  async function search(nextPage = page) {
     setLoading(true);
     setError("");
     try {
-      setRecords(await apiRequest(`/api/hrms/attendance?fromDate=${fromDate}&toDate=${toDate}`));
+      const query = `fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}&page=${nextPage}&pageSize=10${selectedAccountId ? `&accountId=${encodeURIComponent(selectedAccountId)}` : ""}`;
+      setHistory(await apiRequest(`/api/hrms/attendance/history?${query}`));
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -829,15 +933,38 @@ function AttendanceReportScreen({ onBack }) {
     }
   }
 
-  useEffect(() => { search(); }, []);
+  useEffect(() => { search(page); }, [page]);
   return (
-    <WorkflowPage title="Teacher attendance report" subtitle="Arrival, departure and late minutes by teacher." onBack={onBack}>
+    <WorkflowPage title="Staff attendance history" subtitle="Select employee and dates to view punch-in, punch-out, and late minutes." onBack={onBack}>
+      <Text style={styles.inputLabel}>Select employee</Text>
+      <View style={styles.optionWrap}>
+        <Choice label="All employees" active={!selectedAccountId} onPress={() => setSelectedAccountId("")} />
+        {employees.map((emp) => (
+          <Choice
+            key={emp.accountId}
+            label={emp.displayName}
+            active={selectedAccountId === emp.accountId}
+            onPress={() => setSelectedAccountId(emp.accountId)}
+          />
+        ))}
+      </View>
       <DateRange fromDate={fromDate} toDate={toDate} setFromDate={setFromDate} setToDate={setToDate} />
-      <PrimaryButton label="Search attendance" onPress={search} />
+      <PrimaryButton label="Search history" onPress={() => { if (page !== 1) setPage(1); else search(1); }} />
       {!!error && <Text style={styles.errorText}>{error}</Text>}
-      {loading ? <Text style={styles.cardDetail}>Loading attendance…</Text> : records.length === 0 ? <EmptyPanel text="No punches in this date range." /> : records.map((record) => (
-        <RecordPanel key={record.id} title={`${record.teacherName} · ${record.date}`} detail={`In ${formatTime(record.checkInAt)} · Out ${record.checkOutAt ? formatTime(record.checkOutAt) : "—"} · ${record.lateMinutes} minutes late · ${record.checkInDistanceMeters} m from school`} />
+      {loading ? <Text style={styles.cardDetail}>Loading attendance…</Text> : history.items.length === 0 ? <EmptyPanel text="No punches in this date range." /> : history.items.map((record) => (
+        <RecordPanel
+          key={record.id}
+          title={`${record.teacherName} · ${record.date}`}
+          detail={`Punch in ${formatTime(record.checkInAt)} · Punch out ${record.checkOutAt ? formatTime(record.checkOutAt) : "Not checked out"} · ${record.lateMinutes > 0 ? `${record.lateMinutes} min late` : "On time"}`}
+        />
       ))}
+      {history.totalCount > 0 && (
+        <View style={styles.buttonRow}>
+          <SecondaryButton label="Previous" onPress={() => setPage((p) => Math.max(1, p - 1))} />
+          <Text style={styles.cardDetail}>Page {history.page} of {history.totalPages} ({history.totalCount} total)</Text>
+          <SecondaryButton label="Next" onPress={() => setPage((p) => Math.min(history.totalPages, p + 1))} />
+        </View>
+      )}
     </WorkflowPage>
   );
 }
@@ -845,15 +972,17 @@ function AttendanceReportScreen({ onBack }) {
 function AttendanceList({ title, endpoint, onBack }) {
   const [fromDate, setFromDate] = useState(localDate().slice(0, 7) + "-01");
   const [toDate, setToDate] = useState(localDate());
-  const [records, setRecords] = useState([]);
+  const [page, setPage] = useState(1);
+  const [history, setHistory] = useState({ items: [], totalCount: 0, page: 1, pageSize: 10, totalPages: 1 });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  async function search() {
+  async function search(nextPage = page) {
     setLoading(true);
     setError("");
     try {
-      setRecords(await apiRequest(`${endpoint}?fromDate=${fromDate}&toDate=${toDate}`));
+      const targetEndpoint = endpoint === "/api/hrms/attendance" ? "/api/hrms/attendance/history" : endpoint;
+      setHistory(await apiRequest(`${targetEndpoint}?fromDate=${encodeURIComponent(fromDate)}&toDate=${encodeURIComponent(toDate)}&page=${nextPage}&pageSize=10`));
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -861,15 +990,26 @@ function AttendanceList({ title, endpoint, onBack }) {
     }
   }
 
-  useEffect(() => { search(); }, [endpoint]);
+  useEffect(() => { search(page); }, [endpoint, page]);
   return (
-    <WorkflowPage title={title} subtitle="Search your recorded check-in and check-out times." onBack={onBack}>
+    <WorkflowPage title={title} subtitle="Select dates and tap Search to view punch-in, punch-out, and late minutes." onBack={onBack}>
       <DateRange fromDate={fromDate} toDate={toDate} setFromDate={setFromDate} setToDate={setToDate} />
-      <PrimaryButton label="Search attendance" onPress={search} />
+      <PrimaryButton label="Search" onPress={() => { if (page !== 1) setPage(1); else search(1); }} />
       {!!error && <Text style={styles.errorText}>{error}</Text>}
-      {loading ? <Text style={styles.cardDetail}>Loading attendance…</Text> : records.length === 0 ? <EmptyPanel text="No punches found in this date range." /> : records.map((record) => (
-        <RecordPanel key={record.id} title={record.date} detail={`In ${formatTime(record.checkInAt)} · Out ${record.checkOutAt ? formatTime(record.checkOutAt) : "—"} · ${record.lateMinutes} minutes late`} />
+      {loading ? <Text style={styles.cardDetail}>Loading attendance…</Text> : history.items.length === 0 ? <EmptyPanel text="No punches found in this date range." /> : history.items.map((record) => (
+        <RecordPanel
+          key={record.id}
+          title={record.date}
+          detail={`Punch in ${formatTime(record.checkInAt)} · Punch out ${record.checkOutAt ? formatTime(record.checkOutAt) : "Not checked out"} · ${record.lateMinutes > 0 ? `${record.lateMinutes} min late` : "On time"}`}
+        />
       ))}
+      {history.totalCount > 0 && (
+        <View style={styles.buttonRow}>
+          <SecondaryButton label="Previous" onPress={() => setPage((p) => Math.max(1, p - 1))} />
+          <Text style={styles.cardDetail}>Page {history.page} of {history.totalPages} ({history.totalCount} total)</Text>
+          <SecondaryButton label="Next" onPress={() => setPage((p) => Math.min(history.totalPages, p + 1))} />
+        </View>
+      )}
     </WorkflowPage>
   );
 }

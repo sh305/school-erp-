@@ -29,6 +29,7 @@ public static class ErpScreenEndpointRegistry
         ScreenEmployeesEndpoints.Map(endpoints);
         ScreenDepartmentsDesignationsEndpoints.Map(endpoints);
         ScreenStaffAttendanceRegisterEndpoints.Map(endpoints);
+        ScreenHrmsAttendanceHistoryEndpoints.Map(endpoints);
         ScreenHrmsGeofenceEndpoints.Map(endpoints);
         ScreenLeaveRequestsEndpoints.Map(endpoints);
         ScreenHolidaysShiftsEndpoints.Map(endpoints);

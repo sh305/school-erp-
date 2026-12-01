@@ -56,6 +56,17 @@ public interface IHrmsService
         string? fromDate,
         string? toDate,
         CancellationToken cancellationToken);
+    Task<PagedAttendanceResponse> GetAttendanceHistoryAsync(
+        string? accountId,
+        string? fromDate,
+        string? toDate,
+        int page,
+        int pageSize,
+        string? branchCode,
+        CancellationToken cancellationToken);
+    Task<HrmsDashboardResponse> GetDashboardAsync(
+        string? branchCode,
+        CancellationToken cancellationToken);
     Task<HrmsResult<LeaveResponse>> CreateLeaveAsync(
         string accountId,
         string teacherName,
@@ -476,6 +487,196 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             .Limit(1000)
             .ToListAsync(cancellationToken);
         return records.Select(ToResponse).ToArray();
+    }
+
+    public async Task<PagedAttendanceResponse> GetAttendanceHistoryAsync(
+        string? accountId,
+        string? fromDate,
+        string? toDate,
+        int page,
+        int pageSize,
+        string? branchCode,
+        CancellationToken cancellationToken)
+    {
+        var safePage = Math.Max(1, page);
+        var safePageSize = Math.Clamp(pageSize, 1, 50);
+        var filter = Builders<TeacherAttendance>.Filter.Empty;
+        if (!string.IsNullOrWhiteSpace(accountId))
+        {
+            filter &= Builders<TeacherAttendance>.Filter.Eq(item => item.AccountId, accountId.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(fromDate))
+        {
+            filter &= Builders<TeacherAttendance>.Filter.Gte(item => item.Date, fromDate.Trim());
+        }
+        if (!string.IsNullOrWhiteSpace(toDate))
+        {
+            filter &= Builders<TeacherAttendance>.Filter.Lte(item => item.Date, toDate.Trim());
+        }
+        var normalizedBranch = branchCode?.Trim();
+        if (!string.IsNullOrWhiteSpace(normalizedBranch) &&
+            !normalizedBranch.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+        {
+            filter &= Builders<TeacherAttendance>.Filter.Eq(
+                item => item.BranchCode,
+                normalizedBranch.ToUpperInvariant());
+        }
+
+        var totalCount = (int)await _attendance.CountDocumentsAsync(filter, cancellationToken: cancellationToken);
+        var totalPages = Math.Max(1, (int)Math.Ceiling(totalCount / (double)safePageSize));
+        var currentPage = Math.Min(safePage, totalPages);
+        var items = await _attendance.Find(filter)
+            .SortByDescending(item => item.Date)
+            .ThenByDescending(item => item.CheckInAtUtc)
+            .Skip((currentPage - 1) * safePageSize)
+            .Limit(safePageSize)
+            .ToListAsync(cancellationToken);
+
+        return new PagedAttendanceResponse(
+            items.Select(ToResponse).ToArray(),
+            totalCount,
+            currentPage,
+            safePageSize,
+            totalPages);
+    }
+
+    public async Task<HrmsDashboardResponse> GetDashboardAsync(
+        string? branchCode,
+        CancellationToken cancellationToken)
+    {
+        var normalizedBranch = string.IsNullOrWhiteSpace(branchCode) ||
+                               branchCode.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : branchCode.Trim().ToUpperInvariant();
+
+        var localToday = DateTimeOffset.UtcNow.ToOffset(IndiaOffset).Date;
+        var todayDate = localToday.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var weekStartDate = localToday.AddDays(-6).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+        var staffRoles = new[] { "Teacher", "Principal", "OfficeStaff", "Librarian", "Accountant" };
+        var staffAccounts = await _accounts
+            .Find(item => item.IsActive && staffRoles.Contains(item.Role))
+            .SortBy(item => item.DisplayName)
+            .Limit(500)
+            .ToListAsync(cancellationToken);
+
+        if (normalizedBranch is not null)
+        {
+            staffAccounts = staffAccounts
+                .Where(account => string.IsNullOrWhiteSpace(account.BranchCode) ||
+                                  string.Equals(account.BranchCode, normalizedBranch, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+
+        var erpRecords = database.GetCollection<ErpRecord>("erpRecords");
+        var empFilter = Builders<ErpRecord>.Filter.Eq(r => r.ModuleId, "employees");
+        if (normalizedBranch is not null)
+        {
+            empFilter &= Builders<ErpRecord>.Filter.Or(
+                Builders<ErpRecord>.Filter.Eq(r => r.BranchCode, normalizedBranch),
+                Builders<ErpRecord>.Filter.Eq(r => r.BranchCode, null),
+                Builders<ErpRecord>.Filter.Eq(r => r.BranchCode, string.Empty));
+        }
+        var directoryStaff = await erpRecords.Find(empFilter).Limit(500).ToListAsync(cancellationToken);
+
+        var allEmployees = staffAccounts
+            .Select(account => new HrmsEmployeeOption(
+                account.Id!,
+                account.DisplayName,
+                account.Username,
+                account.Role,
+                account.BranchCode))
+            .ToList();
+
+        var seenNames = allEmployees
+            .Select(item => item.DisplayName.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var staff in directoryStaff)
+        {
+            var name = staff.Fields.TryGetValue("fullName", out var fullName) && !string.IsNullOrWhiteSpace(fullName)
+                ? fullName.Trim()
+                : staff.Title.Trim();
+            if (string.IsNullOrWhiteSpace(name) || !seenNames.Add(name))
+            {
+                continue;
+            }
+            var designation = staff.Fields.TryGetValue("designation", out var des) && !string.IsNullOrWhiteSpace(des)
+                ? des
+                : "Staff";
+            allEmployees.Add(new HrmsEmployeeOption(
+                $"emp:{staff.Id}",
+                name,
+                string.Empty,
+                designation,
+                string.IsNullOrWhiteSpace(staff.BranchCode) ? null : staff.BranchCode));
+        }
+
+        var attendanceFilter = Builders<TeacherAttendance>.Filter.And(
+            Builders<TeacherAttendance>.Filter.Gte(item => item.Date, weekStartDate),
+            Builders<TeacherAttendance>.Filter.Lte(item => item.Date, todayDate));
+        if (normalizedBranch is not null)
+        {
+            attendanceFilter &= Builders<TeacherAttendance>.Filter.Or(
+                Builders<TeacherAttendance>.Filter.Eq(item => item.BranchCode, normalizedBranch),
+                Builders<TeacherAttendance>.Filter.Eq(item => item.BranchCode, null),
+                Builders<TeacherAttendance>.Filter.Eq(item => item.BranchCode, string.Empty));
+        }
+
+        var weekPunches = await _attendance.Find(attendanceFilter)
+            .SortByDescending(item => item.CheckInAtUtc)
+            .Limit(3500)
+            .ToListAsync(cancellationToken);
+
+        var todayPunches = weekPunches
+            .Where(item => item.Date == todayDate)
+            .Select(ToResponse)
+            .ToArray();
+
+        var punchedAccountIds = todayPunches
+            .Select(item => item.AccountId)
+            .ToHashSet(StringComparer.Ordinal);
+        var punchedNames = todayPunches
+            .Select(item => item.TeacherName.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var absentEmployees = allEmployees
+            .Where(emp => !punchedAccountIds.Contains(emp.AccountId) && !punchedNames.Contains(emp.DisplayName.Trim()))
+            .Select(emp => new HrmsAbsentEmployee(emp.AccountId, emp.DisplayName, emp.Role, emp.BranchCode))
+            .ToArray();
+
+        var lateEmployees = todayPunches
+            .Where(item => item.LateMinutes > 0)
+            .OrderByDescending(item => item.LateMinutes)
+            .ToArray();
+
+        var totalEmployees = Math.Max(allEmployees.Count, todayPunches.Length);
+        var weeklyTrend = Enumerable.Range(0, 7)
+            .Select(offset =>
+            {
+                var day = localToday.AddDays(-6 + offset);
+                var dateStr = day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                var dayLabel = day.ToString("ddd", CultureInfo.InvariantCulture);
+                var dayRecords = weekPunches.Where(p => p.Date == dateStr).ToList();
+                var lateCount = dayRecords.Count(p => p.LateMinutes > 0);
+                var presentCount = dayRecords.Count;
+                var absentCount = Math.Max(0, totalEmployees - presentCount);
+                return new HrmsDailyTrendPoint(dateStr, dayLabel, presentCount, lateCount, absentCount);
+            })
+            .ToArray();
+
+        return new HrmsDashboardResponse(
+            todayDate,
+            totalEmployees,
+            todayPunches.Length,
+            todayPunches.Length,
+            absentEmployees.Length,
+            lateEmployees.Length,
+            todayPunches,
+            absentEmployees,
+            lateEmployees,
+            weeklyTrend,
+            allEmployees);
     }
 
     public async Task<HrmsResult<LeaveResponse>> CreateLeaveAsync(
