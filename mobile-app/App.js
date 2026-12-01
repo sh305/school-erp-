@@ -50,6 +50,7 @@ function AppShell() {
   const [moduleId, setModuleId] = useState("lms");
   const [selectedPage, setSelectedPage] = useState(null);
   const [portalRole, setPortalRole] = useState("Student");
+  const [publicPage, setPublicPage] = useState("About");
 
   useEffect(() => {
     let active = true;
@@ -146,6 +147,8 @@ function AppShell() {
               ? "Admission enquiry"
               : screen === "profile"
                 ? "Your account"
+                    : screen === "public"
+                      ? publicPage
                 : "Greenfield Academy";
 
   return (
@@ -156,7 +159,7 @@ function AppShell() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Go back"
-            onPress={() => screen === "page" ? setScreen("module") : setScreen("modules")}
+            onPress={() => screen === "page" ? setScreen("module") : screen === "public" ? setScreen("home") : screen === "admission" ? setScreen("home") : setScreen("modules")}
             style={styles.headerBack}
           >
             <Text style={styles.headerBackText}>‹</Text>
@@ -180,14 +183,15 @@ function AppShell() {
 
       <KeyboardAvoidingView
         style={styles.body}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={8}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={Platform.OS === "ios" ? 8 : 0}
       >
         {screen === "home" && (
           <HomeScreen
             onERP={openModules}
             onAdmission={() => setScreen("admission")}
             onPortal={(role) => { setPortalRole(role); setScreen("portal"); }}
+            onPublic={(title) => { setPublicPage(title); setScreen("public"); }}
           />
         )}
         {screen === "login" && (
@@ -226,6 +230,9 @@ function AppShell() {
         )}
         {screen === "admission" && (
           <AdmissionScreen onBack={() => setScreen("home")} />
+        )}
+        {screen === "public" && (
+          <PublicPage title={publicPage} onBack={() => setScreen("home")} onAdmission={() => setScreen("admission")} />
         )}
       </KeyboardAvoidingView>
 
@@ -267,13 +274,18 @@ function PageScroll({ children, contentStyle }) {
       style={styles.pageScroll}
       contentContainerStyle={[styles.pageContent, contentStyle]}
       keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+      showsVerticalScrollIndicator={false}
+      contentInset={{ bottom: 24 }}
+      contentInsetAdjustmentBehavior="automatic"
     >
       {children}
     </ScrollView>
   );
 }
 
-function HomeScreen({ onERP, onAdmission, onPortal }) {
+function HomeScreen({ onERP, onAdmission, onPortal, onPublic }) {
   return (
     <PageScroll>
       <View style={styles.hero}>
@@ -287,6 +299,11 @@ function HomeScreen({ onERP, onAdmission, onPortal }) {
           <StatChip value="1998" label="established" />
         </View>
       </View>
+      <SectionHeading eyebrow="DISCOVER GREENFIELD" title="Explore our school" />
+      <ActionCard title="Our school" detail="Our story, values and community" glyph="G" onPress={() => onPublic("Our school")} />
+      <ActionCard title="Learning" detail="Academics, curiosity and student growth" glyph="01" onPress={() => onPublic("Learning")} />
+      <ActionCard title="Campus life" detail="Clubs, activities and student life" glyph="02" onPress={() => onPublic("Campus life")} />
+      <ActionCard title="News & events" detail="Latest announcements and celebrations" glyph="03" onPress={() => onPublic("News & events")} />
       <SectionHeading eyebrow="YOUR SCHOOL, CONNECTED" title="Choose where to go" />
       <ActionCard title="School ERP" detail="Manage school operations and learning" glyph="▦" onPress={onERP} />
       <ActionCard title="Student portal" detail="Classes, homework, timetable and notices" glyph="✦" onPress={() => onPortal("Student")} />
@@ -303,9 +320,63 @@ function StatChip({ value, label }) {
   return <View style={styles.statChip}><Text style={styles.statValue}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
 }
 
+function PublicPage({ title, onBack, onAdmission }) {
+  const content = {
+    "Our school": {
+      eyebrow: "A LITTLE ABOUT US",
+      heading: "A close-knit school with a big-hearted approach.",
+      paragraphs: [
+        "Greenfield Academy combines strong foundations with hands-on learning, kind relationships and a culture of curiosity.",
+        "Every student is supported to feel seen, try something new and grow into their best self.",
+      ],
+    },
+    Learning: {
+      eyebrow: "MORE THAN A CLASSROOM",
+      heading: "Learning that goes places.",
+      paragraphs: [
+        "Students build strong academic foundations through questions, projects, creative activities and meaningful classroom experiences.",
+        "The LMS helps teachers share lessons, homework and materials while keeping class learning organised.",
+      ],
+    },
+    "Campus life": {
+      eyebrow: "ROOM TO EXPLORE",
+      heading: "Every interest deserves a place.",
+      paragraphs: [
+        "Campus life includes sports, clubs, assemblies, celebrations and opportunities for students to lead and collaborate.",
+        "The school community makes space for confidence, creativity and friendships.",
+      ],
+    },
+    "News & events": {
+      eyebrow: "WHAT'S HAPPENING",
+      heading: "Stay connected with the school.",
+      paragraphs: [
+        "Examinations, parent meetings, sports days and special events are shared through school announcements.",
+        "Use the Student or Teacher portal to receive account-specific notices and schedules.",
+      ],
+    },
+  };
+  const page = content[title] || content["Our school"];
+  return (
+    <PageScroll>
+      <Pressable onPress={onBack} style={styles.backLink}>
+        <Text style={styles.backLinkText}>‹  School home</Text>
+      </Pressable>
+      <View style={styles.hero}>
+        <Text style={styles.eyebrow}>{page.eyebrow}</Text>
+        <Text style={styles.heroTitle}>{page.heading}</Text>
+        {page.paragraphs.map((paragraph) => (
+          <Text key={paragraph} style={styles.bodyText}>{paragraph}</Text>
+        ))}
+      </View>
+      <ActionCard title="Enquire for admission" detail="Send an admission enquiry to the school" glyph="+" onPress={onAdmission} />
+    </PageScroll>
+  );
+}
+
 function LoginScreen({ onLogin, onBack, expectedRole = "Administrator", initialError = "" }) {
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(initialError);
   const [loading, setLoading] = useState(false);
 
@@ -327,7 +398,7 @@ function LoginScreen({ onLogin, onBack, expectedRole = "Administrator", initialE
   }
 
   return (
-    <PageScroll contentStyle={styles.centeredContent}>
+    <PageScroll>
       <View style={styles.loginCard}>
         <View style={styles.loginGlyph}><Text style={styles.loginGlyphText}>✦</Text></View>
         <Text style={styles.eyebrow}>WELCOME BACK</Text>
@@ -345,18 +416,28 @@ function LoginScreen({ onLogin, onBack, expectedRole = "Administrator", initialE
           style={styles.input}
         />
         <Text style={styles.inputLabel}>Password</Text>
-        <TextInput
-          accessibilityLabel="Password"
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry
-          placeholder="Enter your password"
-          placeholderTextColor="#9aa69e"
-          value={password}
-          onChangeText={setPassword}
-          onSubmitEditing={submit}
-          style={styles.input}
-        />
+        <View style={styles.passwordInputWrap}>
+          <TextInput
+            accessibilityLabel="Password"
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry={!showPassword}
+            placeholder="Enter your password"
+            placeholderTextColor="#9aa69e"
+            value={password}
+            onChangeText={setPassword}
+            onSubmitEditing={submit}
+            style={[styles.input, styles.passwordInput]}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={showPassword ? "Hide password" : "Show password"}
+            onPress={() => setShowPassword((visible) => !visible)}
+            style={styles.passwordToggle}
+          >
+            <Text style={styles.passwordToggleText}>{showPassword ? "◉" : "○"}</Text>
+          </Pressable>
+        </View>
         {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
         <PrimaryButton label={loading ? "Signing in…" : "Sign in"} disabled={loading} onPress={submit} />
         <Pressable onPress={onBack} style={styles.textButton}><Text style={styles.textButtonLabel}>Back to school home</Text></Pressable>

@@ -19,6 +19,8 @@ import {
   Clock3,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   GraduationCap,
   KeyRound,
   LayoutDashboard,
@@ -369,6 +371,7 @@ function App() {
 function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -407,7 +410,27 @@ function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
           <h2>Sign in to {expectedRole === "Administrator" ? "ERP" : `${expectedRole} portal`}</h2>
           <p className="login-card-subtitle">Use the login details provided by your school administrator.</p>
           <label>Login ID<input autoComplete="username" required value={loginId} onChange={(event) => setLoginId(event.target.value)} placeholder="Enter your login ID" /></label>
-          <label>Password<input autoComplete="current-password" required type="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" /></label>
+          <label>Password
+            <span className="password-input-wrap">
+              <input
+                autoComplete="current-password"
+                required
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Enter your password"
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </span>
+          </label>
           {error && <div className="login-error" role="alert">{error}</div>}
           <button className="button button-primary login-submit" type="submit" disabled={submitting}>{submitting ? "Signing in..." : "Sign in"} <ArrowRight size={15} /></button>
           <div className="login-default-note"><ShieldCheck size={15} /><span>Passwords are case-sensitive. Contact your school administrator if you need account help.</span></div>
