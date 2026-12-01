@@ -96,11 +96,15 @@ public static class HrmsEndpoints
             .Produces(StatusCodes.Status404NotFound);
 
         endpoints.MapPost("/api/hrms/profile", async Task<IResult> (
+            HttpContext httpContext,
             [FromForm] string name,
             [FromForm] string fatherName,
             [FromForm] string motherName,
+            [FromForm] string gender,
             [FromForm] string email,
             [FromForm] string address,
+            [FromForm] string idProofType,
+            [FromForm] string idProofNumber,
             [FromForm] IFormFile photo,
             [FromForm] IFormFile idProof,
             ClaimsPrincipal user,
@@ -111,16 +115,59 @@ public static class HrmsEndpoints
             {
                 return Results.Forbid();
             }
+            var branchCode = user.FindFirstValue("branchCode") ?? httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
             var result = await hrms.SubmitProfileAsync(
-                AccountId(user), name, fatherName, motherName, email, address, photo, idProof, cancellationToken);
+                AccountId(user), name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, branchCode, cancellationToken);
             return ToResult(result, "/api/hrms/profile");
         })
             .DisableAntiforgery()
             .WithName("SubmitTeacherProfile")
-            .WithSummary("Submit teacher profile details, a camera photo, and an ID proof.")
+            .WithSummary("Submit teacher profile details, photo, and ID proof for principal approval.")
             .Produces<TeacherProfileResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict);
+
+        endpoints.MapGet("/api/hrms/profiles", async (
+            string? branch,
+            HttpContext httpContext,
+            IHrmsService hrms,
+            CancellationToken cancellationToken) =>
+        {
+            var requestedBranch = branch ?? httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
+            return Results.Ok(await hrms.GetAllProfilesAsync(requestedBranch, cancellationToken));
+        })
+            .WithName("ListAllStaffProfiles")
+            .WithSummary("List all staff and teacher verification profiles.")
+            .Produces<IReadOnlyList<TeacherProfileResponse>>()
+            .RequireAuthorization("SchoolAdministrators");
+
+        endpoints.MapPost("/api/hrms/profiles/staff", async Task<IResult> (
+            HttpContext httpContext,
+            [FromForm] string? linkedAccountId,
+            [FromForm] string name,
+            [FromForm] string fatherName,
+            [FromForm] string motherName,
+            [FromForm] string gender,
+            [FromForm] string email,
+            [FromForm] string address,
+            [FromForm] string idProofType,
+            [FromForm] string idProofNumber,
+            [FromForm] IFormFile photo,
+            [FromForm] IFormFile idProof,
+            IHrmsService hrms,
+            CancellationToken cancellationToken) =>
+        {
+            var branchCode = httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
+            var result = await hrms.CreateStaffProfileAsync(
+                linkedAccountId, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, branchCode, cancellationToken);
+            return ToResult(result, "/api/hrms/profiles");
+        })
+            .DisableAntiforgery()
+            .WithName("CreateStaffProfileForApproval")
+            .WithSummary("Create a staff or teacher profile and send it to the principal for verification.")
+            .Produces<TeacherProfileResponse>(StatusCodes.Status201Created)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .RequireAuthorization("SchoolAdministrators");
 
         endpoints.MapGet("/api/hrms/profiles/pending", async (
             IHrmsService hrms,

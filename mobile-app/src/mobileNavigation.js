@@ -176,7 +176,8 @@ export function getMobileNavigation(moduleId) {
         page("hrms-attendance-report", "Staff attendance history", [], "report"),
       ]),
       menuGroup("Teacher & payroll", [
-        page("hrms-profile-approvals", "Teacher profile approvals", [], "profile"),
+        page("hrms-staff-create", "Staff & teachers", [], "people"),
+        page("hrms-profile-approvals", "Verify teachers", [], "profile"),
         page("hrms-leave-approvals", "Leave requests", [], "leave"),
         page("hrms-payroll", "Monthly salary summary", [], "salary"),
         page("hrms-notifications", "School notifications", [], "notice"),

@@ -137,6 +137,8 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         .ToList();
 
     var studentCount = matchingRecords.Count(r => r.ModuleId == "student-directory");
+    var pendingApprovalsCount = (int)await database.GetCollection<TeacherProfile>("teacherProfiles")
+        .CountDocumentsAsync(p => p.Status == "Pending", cancellationToken: cancellationToken);
 
     return Results.Ok(new
     {
@@ -153,6 +155,7 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         classes,
         subjects,
         teachers,
+        pendingApprovalsCount,
         checklist = new
         {
             hasProfile = profile is not null,

@@ -231,13 +231,22 @@ export const erpNavigation = [
     items: [
       section("Staff & attendance", "people", [
         item("employees", "Staff & teachers", "employees", [
-          field("employeeId", "Staff ID", "text", true),
-          field("fullName", "Full name", "text", true),
-          field("designation", "Role / designation"),
-          field("department", "Department"),
-          field("phone", "Phone number", "tel"),
-          field("email", "Email", "email"),
+          field("fullName", "Name", "text", true),
+          field("fatherName", "Father name", "text", true),
+          field("motherName", "Mother name", "text", true),
+          field("gender", "Gender"),
+          field("address", "Address", "textarea"),
+          field("email", "Email ID", "email", true),
+          field("idProofType", "Select ID proof"),
+          field("idProofNumber", "ID proof number"),
           field("branch", "Branch / campus"),
+          field("status", "Verification status"),
+        ]),
+        item("hrms-verify-teachers", "Verify teachers", "badge", [
+          field("name", "Teacher name", "text", true),
+          field("email", "Email ID", "email"),
+          field("idProofType", "ID proof type"),
+          field("idProofNumber", "ID proof number"),
           field("status", "Status"),
         ]),
         item("departments-designations", "Departments & roles", "organization", [

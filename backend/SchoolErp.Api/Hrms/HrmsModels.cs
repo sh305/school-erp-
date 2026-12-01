@@ -29,13 +29,17 @@ public sealed record TeacherProfileResponse(
     string Name,
     string FatherName,
     string MotherName,
+    string Gender,
     string Email,
     string Address,
+    string IdProofType,
+    string IdProofNumber,
     string Status,
     string? PhotoFileId,
     string? IdProofFileId,
     DateTimeOffset SubmittedAt,
-    string? ReviewNote);
+    string? ReviewNote,
+    string? BranchCode = null);
 
 /// <summary>Principal's decision on a teacher profile or leave request.</summary>
 public sealed record ReviewDecisionRequest(string Decision, string? Note);
@@ -84,6 +88,7 @@ public sealed record HrmsDashboardResponse(
     int PresentCount,
     int AbsentCount,
     int LateCount,
+    int PendingApprovalsCount,
     IReadOnlyList<AttendanceResponse> PunchedEmployees,
     IReadOnlyList<HrmsAbsentEmployee> AbsentEmployees,
     IReadOnlyList<AttendanceResponse> LateEmployees,
@@ -183,8 +188,12 @@ public sealed class TeacherProfile
     public required string Name { get; set; }
     public required string FatherName { get; set; }
     public required string MotherName { get; set; }
+    public string Gender { get; set; } = string.Empty;
     public required string Email { get; set; }
     public required string Address { get; set; }
+    public string IdProofType { get; set; } = string.Empty;
+    public string IdProofNumber { get; set; } = string.Empty;
+    public string? BranchCode { get; set; }
     public required string Status { get; set; }
     public string? PhotoFileId { get; set; }
     public string? IdProofFileId { get; set; }

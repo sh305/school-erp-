@@ -22,6 +22,7 @@ const startCoordinates = { latitude: 28.6139, longitude: 77.209 };
 
 export function HrmsScreen({ page, onBack }) {
   const props = { onBack };
+  if (page.id === "hrms-staff-create") return <StaffCreateScreen {...props} />;
   if (page.id === "hrms-geofence") return <GeofenceScreen {...props} />;
   if (page.id === "hrms-attendance-policy") return <LatePolicyScreen {...props} />;
   if (page.id === "hrms-profile-approvals") return <ProfileApprovalsScreen {...props} />;
@@ -32,7 +33,7 @@ export function HrmsScreen({ page, onBack }) {
   return <WorkflowPage title={page.label} onBack={onBack}><Text style={styles.bodyText}>This HRMS page is not configured.</Text></WorkflowPage>;
 }
 
-export function MobileModuleDashboard({ moduleId }) {
+export function MobileModuleDashboard({ moduleId, onNavigatePage }) {
   const [stats, setStats] = useState(null);
   const [hrmsDash, setHrmsDash] = useState(null);
   const [selectedCard, setSelectedCard] = useState("punched");
@@ -66,6 +67,17 @@ export function MobileModuleDashboard({ moduleId }) {
 
     return (
       <View style={styles.panel}>
+        {hrmsDash.pendingApprovalsCount > 0 && (
+          <Pressable
+            onPress={() => onNavigatePage?.({ id: "hrms-profile-approvals", label: "Verify teachers" })}
+            style={styles.noticeCard}
+          >
+            <Text style={styles.noticeTitle}>
+              {hrmsDash.pendingApprovalsCount} teacher{hrmsDash.pendingApprovalsCount === 1 ? "" : "s"} waiting for approval
+            </Text>
+            <Text style={styles.noticeBody}>Tap to open Verify teachers and approve profiles.</Text>
+          </Pressable>
+        )}
         <Text style={styles.eyebrow}>TODAY ({hrmsDash.date}) · TAP A CARD</Text>
         <View style={styles.dashStatGrid}>
           {cards.map((card) => (
@@ -126,21 +138,225 @@ export function MobileModuleDashboard({ moduleId }) {
   );
 }
 
+const MOBILE_ID_PROOF_TYPES = ["Aadhar Card", "PAN Card", "Voter ID", "Driving Licence"];
+const MOBILE_GENDERS = ["Male", "Female", "Other"];
+
+function MobileProfileForm({
+  values,
+  setValues,
+  proof,
+  onPickProof,
+  photoAsset,
+  onPickPhotoFile,
+  onOpenCamera,
+  accounts = null,
+}) {
+  return (
+    <>
+      {accounts && accounts.length > 0 && (
+        <>
+          <Text style={styles.inputLabel}>Link login account (optional)</Text>
+          <View style={styles.optionWrap}>
+            <Choice label="Auto / None" active={!values.linkedAccountId} onPress={() => setValues((c) => ({ ...c, linkedAccountId: "" }))} />
+            {accounts.filter((acc) => acc.role !== "Student" && acc.role !== "SuperAdmin").map((acc) => (
+              <Choice
+                key={acc.id}
+                label={acc.displayName}
+                active={values.linkedAccountId === acc.id}
+                onPress={() => setValues((c) => ({ ...c, linkedAccountId: acc.id, name: c.name || acc.displayName }))}
+              />
+            ))}
+          </View>
+        </>
+      )}
+      <InputField label="Name" value={values.name} onChangeText={(text) => setValues((c) => ({ ...c, name: text }))} />
+      <InputField label="Father Name" value={values.fatherName} onChangeText={(text) => setValues((c) => ({ ...c, fatherName: text }))} />
+      <InputField label="Mother Name" value={values.motherName} onChangeText={(text) => setValues((c) => ({ ...c, motherName: text }))} />
+      <Text style={styles.inputLabel}>Gender</Text>
+      <View style={styles.optionWrap}>
+        {MOBILE_GENDERS.map((g) => (
+          <Choice key={g} label={g} active={values.gender === g} onPress={() => setValues((c) => ({ ...c, gender: g }))} />
+        ))}
+      </View>
+      <InputField label="Address" value={values.address} onChangeText={(text) => setValues((c) => ({ ...c, address: text }))} multiline />
+      <InputField label="Email ID" value={values.email} onChangeText={(text) => setValues((c) => ({ ...c, email: text }))} />
+      <Text style={styles.inputLabel}>Select ID Proof</Text>
+      <View style={styles.optionWrap}>
+        {MOBILE_ID_PROOF_TYPES.map((type) => (
+          <Choice
+            key={type}
+            label={type}
+            active={values.idProofType === type}
+            onPress={() => setValues((c) => ({ ...c, idProofType: type, idProofNumber: "" }))}
+          />
+        ))}
+      </View>
+      {!!values.idProofType && (
+        <InputField
+          label={`Enter ${values.idProofType} number`}
+          value={values.idProofNumber}
+          onChangeText={(text) => setValues((c) => ({ ...c, idProofNumber: text }))}
+        />
+      )}
+      <View style={styles.buttonRow}>
+        <SecondaryButton label={proof?.name ? `ID Proof: ${proof.name}` : "Upload ID Proof"} onPress={onPickProof} />
+        <SecondaryButton label={photoAsset ? "Change pic (gallery)" : "Upload Pic"} onPress={onPickPhotoFile} />
+        <SecondaryButton label="Take pic (camera)" onPress={onOpenCamera} />
+      </View>
+      {photoAsset?.uri ? <Image source={{ uri: photoAsset.uri }} style={styles.profilePhotoPreview} /> : null}
+      <Text style={styles.cardDetail}>{proof ? `ID Proof selected: ${proof.name}` : "ID Proof: image or PDF"}</Text>
+    </>
+  );
+}
+
+function StaffCreateScreen({ onBack }) {
+  const emptyValues = {
+    linkedAccountId: "",
+    name: "",
+    fatherName: "",
+    motherName: "",
+    gender: "",
+    address: "",
+    email: "",
+    idProofType: "",
+    idProofNumber: "",
+  };
+  const [values, setValues] = useState(emptyValues);
+  const [proof, setProof] = useState(null);
+  const [photoAsset, setPhotoAsset] = useState(null);
+  const [accounts, setAccounts] = useState([]);
+  const [profiles, setProfiles] = useState([]);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [permission, requestPermission] = useCameraPermissions();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const camera = useRef(null);
+
+  async function loadAll() {
+    try {
+      const [accList, profileList] = await Promise.all([
+        apiRequest("/api/auth/accounts").catch(() => []),
+        apiRequest("/api/hrms/profiles").catch(() => []),
+      ]);
+      setAccounts(Array.isArray(accList) ? accList : []);
+      setProfiles(Array.isArray(profileList) ? profileList : []);
+    } catch {
+      // ignore
+    }
+  }
+  useEffect(() => { loadAll(); }, []);
+
+  async function openCamera() {
+    const result = permission?.granted ? permission : await requestPermission();
+    if (!result.granted) {
+      setError("Camera permission is needed to take a photo.");
+      return;
+    }
+    setError("");
+    setCameraOpen(true);
+  }
+
+  async function capturePhoto() {
+    try {
+      const photo = await camera.current?.takePictureAsync({ quality: 0.6 });
+      if (!photo?.uri) throw new Error("Camera did not return a photo.");
+      setPhotoAsset({ uri: photo.uri, name: "staff-photo.jpg", mimeType: "image/jpeg" });
+      setCameraOpen(false);
+    } catch (captureError) {
+      setError(captureError.message);
+    }
+  }
+
+  async function pickPhotoFile() {
+    const result = await DocumentPicker.getDocumentAsync({ type: ["image/jpeg", "image/png", "image/*"], copyToCacheDirectory: true });
+    if (!result.canceled) setPhotoAsset(result.assets[0]);
+  }
+
+  async function pickProof() {
+    const result = await DocumentPicker.getDocumentAsync({ type: ["image/*", "application/pdf"], copyToCacheDirectory: true });
+    if (!result.canceled) setProof(result.assets[0]);
+  }
+
+  async function createStaff() {
+    if (["name", "fatherName", "motherName", "gender", "address", "email", "idProofType", "idProofNumber"].some((k) => !values[k].trim()) || !proof || !photoAsset) {
+      setError("Fill all fields, upload ID proof, and upload pic.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const form = new FormData();
+      Object.entries(values).forEach(([key, value]) => form.append(key, value.trim()));
+      form.append("photo", { uri: photoAsset.uri, name: photoAsset.name || "staff-photo.jpg", type: photoAsset.mimeType || "image/jpeg" });
+      form.append("idProof", { uri: proof.uri, name: proof.name || "staff-id-proof", type: proof.mimeType || "application/octet-stream" });
+      await apiRequest("/api/hrms/profiles/staff", { method: "POST", body: form });
+      setValues(emptyValues);
+      setProof(null);
+      setPhotoAsset(null);
+      await loadAll();
+      Alert.alert("Staff & teacher created", "Sent to Principal for verification.");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <WorkflowPage title="Staff & teachers" subtitle="Create staff or teacher profile and send to Principal for verification." onBack={onBack}>
+      {cameraOpen ? (
+        <View style={styles.cameraPanel}>
+          <CameraView ref={camera} style={styles.profileCamera} facing="front" mode="picture" />
+          <PrimaryButton label="Take photo" onPress={capturePhoto} />
+          <SecondaryButton label="Cancel camera" onPress={() => setCameraOpen(false)} />
+        </View>
+      ) : (
+        <>
+          <MobileProfileForm
+            values={values}
+            setValues={setValues}
+            proof={proof}
+            onPickProof={pickProof}
+            photoAsset={photoAsset}
+            onPickPhotoFile={pickPhotoFile}
+            onOpenCamera={openCamera}
+            accounts={accounts}
+          />
+          {!!error && <Text style={styles.errorText}>{error}</Text>}
+          <PrimaryButton label={saving ? "Creating…" : "Create staff & teacher"} disabled={saving} onPress={createStaff} />
+          <Text style={styles.sectionTitle}>Created staff & teachers ({profiles.length})</Text>
+          {profiles.map((p) => (
+            <RecordPanel
+              key={p.accountId}
+              title={`${p.name} · ${p.status === "Pending" ? "Waiting for approval" : p.status}`}
+              detail={`${p.gender || "—"} · ${p.email}${p.idProofType ? ` · ${p.idProofType}: ${p.idProofNumber}` : ""}`}
+            />
+          ))}
+        </>
+      )}
+    </WorkflowPage>
+  );
+}
+
 export function TeacherProfileScreen({ onBack }) {
   const [values, setValues] = useState({
     name: "",
     fatherName: "",
     motherName: "",
-    email: "",
+    gender: "",
     address: "",
+    email: "",
+    idProofType: "",
+    idProofNumber: "",
   });
   const [proof, setProof] = useState(null);
-  const [photoUri, setPhotoUri] = useState("");
+  const [photoAsset, setPhotoAsset] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [error, setError] = useState("");
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const camera = useRef(null);
 
   async function loadProfile() {
@@ -172,11 +388,16 @@ export function TeacherProfileScreen({ onBack }) {
     try {
       const photo = await camera.current?.takePictureAsync({ quality: 0.6 });
       if (!photo?.uri) throw new Error("The camera did not return a photo.");
-      setPhotoUri(photo.uri);
+      setPhotoAsset({ uri: photo.uri, name: "teacher-profile.jpg", mimeType: "image/jpeg" });
       setCameraOpen(false);
     } catch (captureError) {
       setError(captureError.message);
     }
+  }
+
+  async function pickPhotoFile() {
+    const result = await DocumentPicker.getDocumentAsync({ type: ["image/jpeg", "image/png", "image/*"], copyToCacheDirectory: true });
+    if (!result.canceled) setPhotoAsset(result.assets[0]);
   }
 
   async function chooseProof() {
@@ -188,31 +409,34 @@ export function TeacherProfileScreen({ onBack }) {
   }
 
   async function submit() {
-    if (Object.values(values).some((value) => !value.trim()) || !proof || !photoUri) {
-      setError("Complete all profile fields, add an ID proof, and take a profile photo.");
+    if (Object.values(values).some((value) => !value.trim()) || !proof || !photoAsset) {
+      setError("Complete all profile fields, select ID proof & enter number, upload ID proof, and upload pic.");
       return;
     }
+    setSaving(true);
     setError("");
     try {
       const form = new FormData();
       Object.entries(values).forEach(([key, value]) => form.append(key, value.trim()));
-      form.append("photo", { uri: photoUri, name: "teacher-profile.jpg", type: "image/jpeg" });
+      form.append("photo", { uri: photoAsset.uri, name: photoAsset.name || "teacher-profile.jpg", type: photoAsset.mimeType || "image/jpeg" });
       form.append("idProof", {
         uri: proof.uri,
         name: proof.name || "teacher-id-proof",
         type: proof.mimeType || "application/octet-stream",
       });
       setProfile(await apiRequest("/api/hrms/profile", { method: "POST", body: form }));
-      Alert.alert("Profile submitted", "Your profile and documents were uploaded securely and are waiting for principal review.");
+      Alert.alert("Request submitted", "Your profile was sent to the Principal for verification.");
     } catch (requestError) {
       setError(requestError.message);
+    } finally {
+      setSaving(false);
     }
   }
 
   return (
-    <WorkflowPage title="Teacher profile" subtitle="Submit your details for principal approval." onBack={onBack}>
-      <InfoBanner title="Private document upload" body="Your camera photo and ID proof are uploaded to protected school storage. The principal must approve your profile before attendance is enabled." />
-      {profile && <RecordPanel title={`${profile.name} · ${profile.status}`} detail={`Submitted ${new Date(profile.submittedAt).toLocaleDateString()}${profile.reviewNote ? ` · ${profile.reviewNote}` : ""}`} />}
+    <WorkflowPage title="Create profile" subtitle="Submit your details for principal verification." onBack={onBack}>
+      <InfoBanner title="Verification required" body="The principal must verify your profile before attendance is enabled." />
+      {profile && <RecordPanel title={`${profile.name} · ${profile.status === "Pending" ? "Waiting for approval" : profile.status}`} detail={`Submitted ${new Date(profile.submittedAt).toLocaleDateString()}${profile.reviewNote ? ` · ${profile.reviewNote}` : ""}`} />}
       {loading && <Text style={styles.cardDetail}>Loading your profile…</Text>}
       {!loading && profile?.status === "Pending" && <SecondaryButton label="Refresh approval status" onPress={loadProfile} />}
       {cameraOpen ? (
@@ -224,28 +448,17 @@ export function TeacherProfileScreen({ onBack }) {
         </View>
       ) : (
         <>
-          {[
-            ["name", "Full name"],
-            ["fatherName", "Father's name"],
-            ["motherName", "Mother's name"],
-            ["email", "Email address"],
-            ["address", "Home address"],
-          ].map(([key, label]) => (
-            <InputField
-              key={key}
-              label={label}
-              value={values[key]}
-              onChangeText={(text) => setValues((current) => ({ ...current, [key]: text }))}
-            />
-          ))}
-          <View style={styles.buttonRow}>
-            <SecondaryButton label={proof?.name || "Upload ID proof"} onPress={chooseProof} />
-            <SecondaryButton label={photoUri ? "Retake photo" : "Take profile photo"} onPress={openCamera} />
-          </View>
-          {photoUri ? <Image source={{ uri: photoUri }} style={styles.profilePhotoPreview} /> : null}
-          <Text style={styles.cardDetail}>{proof ? `ID proof selected: ${proof.name}` : "ID proof: image or PDF"}</Text>
+          <MobileProfileForm
+            values={values}
+            setValues={setValues}
+            proof={proof}
+            onPickProof={chooseProof}
+            photoAsset={photoAsset}
+            onPickPhotoFile={pickPhotoFile}
+            onOpenCamera={openCamera}
+          />
           {!!error && <Text style={styles.errorText}>{error}</Text>}
-          <PrimaryButton label="Submit for principal approval" disabled={profile?.status === "Pending"} onPress={submit} />
+          <PrimaryButton label={saving ? "Submitting…" : "Submit request"} disabled={saving || profile?.status === "Pending"} onPress={submit} />
         </>
       )}
     </WorkflowPage>
@@ -876,15 +1089,16 @@ function ProfileApprovalsScreen({ onBack }) {
   }
 
   return (
-    <WorkflowPage title="Teacher profile approvals" subtitle="Review secure profile submissions and uploaded ID documents." onBack={onBack}>
-      <InfoBanner title="Principal review" body="Only school administrators can access pending profiles and protected documents." />
+    <WorkflowPage title="Verify teachers" subtitle={`${profiles.length} teacher${profiles.length === 1 ? "" : "s"} waiting for approval.`} onBack={onBack}>
+      <InfoBanner title="Principal verification" body="Verify teacher profiles below. Only verified teachers can mark attendance." />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
       {loading ? <Text style={styles.cardDetail}>Loading pending profiles…</Text> : profiles.length === 0 ? <EmptyPanel text="No teacher profiles waiting for approval." /> : profiles.map((profile) => (
         <View key={profile.accountId} style={styles.workflowCard}>
           <Text style={styles.cardTitle}>{profile.name} · {profile.status}</Text>
-          <Text style={styles.cardDetail}>{profile.email} · Father's name: {profile.fatherName}</Text>
-          <Text style={styles.cardDetail}>Mother's name: {profile.motherName}</Text>
-          <Text style={styles.cardDetail}>{profile.address}</Text>
+          <Text style={styles.cardDetail}>Gender: {profile.gender || "—"} · Email: {profile.email}</Text>
+          <Text style={styles.cardDetail}>Father Name: {profile.fatherName} · Mother Name: {profile.motherName}</Text>
+          <Text style={styles.cardDetail}>ID Proof: {profile.idProofType ? `${profile.idProofType} (${profile.idProofNumber})` : "Uploaded"}</Text>
+          <Text style={styles.cardDetail}>Address: {profile.address}</Text>
           {profile.photoFileId ? <Image
             source={{
               uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.photoFileId}`,
@@ -894,7 +1108,7 @@ function ProfileApprovalsScreen({ onBack }) {
           /> : null}
           {profile.idProofFileId ? <SecondaryButton label="Open uploaded ID proof" onPress={() => openIdProof(profile.idProofFileId)} /> : null}
           <View style={styles.buttonRow}>
-            <PrimaryButton label="Approve" onPress={() => review(profile, "Approved")} />
+            <PrimaryButton label="Verify & Approve" onPress={() => review(profile, "Approved")} />
             <SecondaryButton label="Reject" onPress={() => review(profile, "Rejected")} />
           </View>
         </View>

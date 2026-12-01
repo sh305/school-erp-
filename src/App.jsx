@@ -447,6 +447,10 @@ function App() {
       activeBranch={activeBranch}
       onChangeBranch={changeBranch}
       onContextChanged={refreshErpContext}
+      onOpenVerifyTeachers={() => {
+        setInitialScreenLabel("Verify teachers");
+        setView("erp:hrms");
+      }}
       onSelectModule={() => {
         setInitialScreenLabel("");
         setView("erp-modules");
@@ -575,6 +579,20 @@ function ModuleLauncher({ account, erpContext, activeBranch, onChangeBranch, onS
         <p className="eyebrow">{schoolName.toUpperCase()} · {erpContext?.activeSession || "2025-26"}</p>
         <h1>Choose a module to get started.</h1>
         <p className="welcome-subtitle">Simple, step-by-step modules designed for single or multi-branch schools.</p>
+        {erpContext?.pendingApprovalsCount > 0 && (
+          <button
+            type="button"
+            className="approval-alert-banner"
+            onClick={() => onSelect("hrms", "Verify teachers")}
+          >
+            <Bell size={16} />
+            <span>
+              <strong>{erpContext.pendingApprovalsCount} teacher{erpContext.pendingApprovalsCount === 1 ? "" : "s"} waiting for approval</strong>
+              <small>Click to open Verify teachers and approve or reject profiles.</small>
+            </span>
+            <ArrowRight size={16} />
+          </button>
+        )}
         <div className="quick-start-card">
           <div className="quick-start-head">
             <div>
@@ -770,6 +788,20 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
 
       {isHrms && hrmsDash ? (
         <>
+          {hrmsDash.pendingApprovalsCount > 0 && (
+            <button
+              type="button"
+              className="approval-alert-banner"
+              onClick={() => onNavigate("Verify teachers")}
+            >
+              <Bell size={16} />
+              <span>
+                <strong>{hrmsDash.pendingApprovalsCount} teacher{hrmsDash.pendingApprovalsCount === 1 ? "" : "s"} waiting for approval</strong>
+                <small>Go to Verify teachers to approve so they can mark attendance.</small>
+              </span>
+              <ArrowRight size={16} />
+            </button>
+          )}
           <section className="stats-grid">
             {hrmsCards.map((card) => (
               <button
@@ -950,16 +982,6 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
           )}
         </>
       )}
-
-      <div className="module-shortcuts-head">
-        <h3>Quick access screens</h3>
-      </div>
-      <section className="module-shortcut-grid">
-        {pages.map((page) => {
-          const Icon = menuIcons[page.icon] ?? BookOpen;
-          return <button className="module-shortcut-card" key={page.id} onClick={() => onNavigate(page.label)}><span><Icon size={17} /></span><strong>{page.label}</strong><ArrowUpRight size={15} /></button>;
-        })}
-      </section>
     </>
   );
 }
@@ -972,6 +994,7 @@ function ErpWorkspace({
   activeBranch,
   onChangeBranch,
   onContextChanged,
+  onOpenVerifyTeachers,
   onSelectModule,
   onLogout,
 }) {
@@ -1042,6 +1065,15 @@ function ErpWorkspace({
         <header className="topbar">
           <div className="breadcrumb"><button className="mobile-menu-open icon-button" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><span>{module?.label ?? "ERP"}</span><ChevronRight size={14} /><strong>{active === "Dashboard" ? "Overview" : active}</strong></div>
           <div className="top-actions">
+            {erpContext?.pendingApprovalsCount > 0 && (
+              <button
+                type="button"
+                className="approval-topbar-pill"
+                onClick={() => (moduleId === "hrms" ? selectNavigationItem("Verify teachers") : onOpenVerifyTeachers?.())}
+              >
+                <Bell size={14} /> {erpContext.pendingApprovalsCount} waiting approval
+              </button>
+            )}
             <label className="branch-switcher-pill" aria-label="Switch branch">
               <Building2 size={14} />
               <select value={activeBranch} onChange={(event) => onChangeBranch(event.target.value)}>
@@ -1151,6 +1183,12 @@ function ModulePage({ title, moduleId, erpContext, activeBranch, dynamicOptions,
   if (moduleId === "user-management" && module?.id === "security-audit-logs") return <AuditLogsPage module={module} />;
   if (!module) {
     return <div className="panel module-error">This menu item does not have a configured module yet.</div>;
+  }
+  if (module.id === "employees") {
+    return <StaffProfilesPage activeBranch={activeBranch} onContextChanged={onContextChanged} />;
+  }
+  if (module.id === "hrms-verify-teachers") {
+    return <VerifyTeachersPage onContextChanged={onContextChanged} />;
   }
   if (module.id === "hrms-geofence") {
     return <GeofenceMapPage erpContext={erpContext} activeBranch={activeBranch} />;
@@ -1887,6 +1925,475 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
   );
 }
 
+const ID_PROOF_TYPES = ["Aadhar Card", "PAN Card", "Voter ID", "Driving Licence"];
+
+function AuthenticatedProfileImage({ fileId, alt, className = "staff-avatar-img" }) {
+  const [src, setSrc] = useState("");
+
+  useEffect(() => {
+    if (!fileId) {
+      setSrc("");
+      return undefined;
+    }
+    let active = true;
+    let objectUrl = "";
+    apiFetch(`/api/hrms/profile-files/${fileId}`)
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!active || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [fileId]);
+
+  if (!src) return <span className="avatar avatar-mint">{(alt || "ST").slice(0, 2).toUpperCase()}</span>;
+  return <img src={src} alt={alt} className={className} />;
+}
+
+async function openAuthenticatedProfileFile(fileId) {
+  const response = await apiFetch(`/api/hrms/profile-files/${fileId}`);
+  if (!response.ok) {
+    throw new Error("Unable to download document.");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, "_blank", "noopener,noreferrer");
+  window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function TeacherProfileFormFields({
+  values,
+  setValues,
+  photoFile,
+  setPhotoFile,
+  idProofFile,
+  setIdProofFile,
+  accounts = null,
+}) {
+  return (
+    <div className="erp-form-grid">
+      {accounts && (
+        <label>
+          Link login account (optional)
+          <select
+            value={values.linkedAccountId || ""}
+            onChange={(event) => {
+              const selectedId = event.target.value;
+              const matched = accounts.find((acc) => acc.id === selectedId);
+              setValues((current) => ({
+                ...current,
+                linkedAccountId: selectedId,
+                name: current.name || matched?.displayName || "",
+              }));
+            }}
+          >
+            <option value="">Create without login link (or match by email)</option>
+            {accounts.filter((acc) => acc.role !== "Student" && acc.role !== "SuperAdmin").map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.displayName} ({acc.username} · {acc.role})
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Name
+        <input
+          required
+          value={values.name}
+          onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))}
+          placeholder="Enter full name"
+        />
+      </label>
+      <label>
+        Father Name
+        <input
+          required
+          value={values.fatherName}
+          onChange={(event) => setValues((current) => ({ ...current, fatherName: event.target.value }))}
+          placeholder="Enter father's name"
+        />
+      </label>
+      <label>
+        Mother Name
+        <input
+          required
+          value={values.motherName}
+          onChange={(event) => setValues((current) => ({ ...current, motherName: event.target.value }))}
+          placeholder="Enter mother's name"
+        />
+      </label>
+      <label>
+        Gender
+        <select
+          required
+          value={values.gender}
+          onChange={(event) => setValues((current) => ({ ...current, gender: event.target.value }))}
+        >
+          <option value="">Select gender</option>
+          <option value="Male">Male</option>
+          <option value="Female">Female</option>
+          <option value="Other">Other</option>
+        </select>
+      </label>
+      <label>
+        Email ID
+        <input
+          required
+          type="email"
+          value={values.email}
+          onChange={(event) => setValues((current) => ({ ...current, email: event.target.value }))}
+          placeholder="name@school.edu.in"
+        />
+      </label>
+      <label className="setup-field-wide">
+        Address
+        <textarea
+          required
+          value={values.address}
+          onChange={(event) => setValues((current) => ({ ...current, address: event.target.value }))}
+          placeholder="Enter full residential address"
+        />
+      </label>
+      <label>
+        Select ID Proof
+        <select
+          required
+          value={values.idProofType}
+          onChange={(event) => setValues((current) => ({
+            ...current,
+            idProofType: event.target.value,
+            idProofNumber: "",
+          }))}
+        >
+          <option value="">Select ID proof</option>
+          {ID_PROOF_TYPES.map((type) => (
+            <option key={type} value={type}>{type}</option>
+          ))}
+        </select>
+      </label>
+      {values.idProofType && (
+        <label>
+          Enter {values.idProofType} number
+          <input
+            required
+            value={values.idProofNumber}
+            onChange={(event) => setValues((current) => ({ ...current, idProofNumber: event.target.value }))}
+            placeholder={`Enter ${values.idProofType} number`}
+          />
+        </label>
+      )}
+      <label className="setup-file-field">
+        Upload ID Proof (Image or PDF)
+        <input
+          type="file"
+          accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"
+          required
+          onChange={(event) => setIdProofFile(event.target.files?.[0] ?? null)}
+        />
+        <small>{idProofFile ? idProofFile.name : "Choose Aadhar / PAN / Voter ID / Driving Licence file"}</small>
+      </label>
+      <label className="setup-file-field">
+        Upload Pic (Photo)
+        <input
+          type="file"
+          accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+          required
+          onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)}
+        />
+        <small>{photoFile ? photoFile.name : "Choose JPEG or PNG photo"}</small>
+      </label>
+    </div>
+  );
+}
+
+function StaffProfilesPage({ activeBranch, onContextChanged }) {
+  const emptyForm = {
+    linkedAccountId: "",
+    name: "",
+    fatherName: "",
+    motherName: "",
+    gender: "",
+    address: "",
+    email: "",
+    idProofType: "",
+    idProofNumber: "",
+  };
+  const [profiles, setProfiles] = useState([]);
+  const [accounts, setAccounts] = useState([]);
+  const [values, setValues] = useState(emptyForm);
+  const [photoFile, setPhotoFile] = useState(null);
+  const [idProofFile, setIdProofFile] = useState(null);
+  const [formOpen, setFormOpen] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function loadData() {
+    setLoading(true);
+    setError("");
+    try {
+      const [profileList, accountList] = await Promise.all([
+        apiFetch("/api/hrms/profiles").then(readApiResponse),
+        apiFetch("/api/auth/accounts").then(readApiResponse).catch(() => []),
+      ]);
+      setProfiles(Array.isArray(profileList) ? profileList : []);
+      setAccounts(Array.isArray(accountList) ? accountList : []);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadData();
+  }, [activeBranch]);
+
+  async function submitStaff(event) {
+    event.preventDefault();
+    if (!photoFile || !idProofFile) {
+      setError("Please upload both Photo and ID Proof document.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    const formData = new FormData();
+    Object.entries(values).forEach(([key, value]) => formData.append(key, value ?? ""));
+    formData.append("photo", photoFile);
+    formData.append("idProof", idProofFile);
+    try {
+      const created = await readApiResponse(await apiFetch("/api/hrms/profiles/staff", {
+        method: "POST",
+        body: formData,
+      }));
+      setValues(emptyForm);
+      setPhotoFile(null);
+      setIdProofFile(null);
+      setNotice(`${created.name} created and sent to Principal for verification.`);
+      await loadData();
+      onContextChanged?.();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="page-title-row">
+        <div>
+          <p className="eyebrow">HR & PAYROLL · STAFF & TEACHERS</p>
+          <h1>Staff & teachers</h1>
+          <p className="welcome-subtitle">
+            Create staff & teacher profiles with ID proof & photo. Profiles go to the Principal for verification before attendance is enabled.
+          </p>
+        </div>
+        <button type="button" className="button button-primary" onClick={() => setFormOpen((open) => !open)}>
+          <Plus size={15} /> {formOpen ? "Hide form" : "Create staff & teacher"}
+        </button>
+      </div>
+
+      {error && <div className="module-error" role="alert">{error}</div>}
+      {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
+
+      {formOpen && (
+        <form className="panel erp-record-form" onSubmit={submitStaff}>
+          <div className="panel-heading">
+            <div><p className="eyebrow">NEW STAFF / TEACHER PROFILE</p><h2>Create staff & teacher</h2></div>
+            <button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button>
+          </div>
+          <TeacherProfileFormFields
+            values={values}
+            setValues={setValues}
+            photoFile={photoFile}
+            setPhotoFile={setPhotoFile}
+            idProofFile={idProofFile}
+            setIdProofFile={setIdProofFile}
+            accounts={accounts}
+          />
+          <div className="record-form-actions">
+            <button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button>
+            <button type="submit" className="button button-primary" disabled={saving}>
+              {saving ? "Creating..." : "Create staff & teacher"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="panel table-panel">
+        <div className="table-toolbar">
+          <div className="table-tabs"><button className="table-tab-active">Staff directory <span>{profiles.length}</span></button></div>
+          <div className="table-actions"><button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead><tr><th>STAFF / TEACHER</th><th>GENDER</th><th>EMAIL ID</th><th>ID PROOF</th><th>VERIFICATION</th></tr></thead>
+            <tbody>
+              {profiles.map((profile) => (
+                <tr key={profile.accountId}>
+                  <td>
+                    <div className="student-cell">
+                      <AuthenticatedProfileImage fileId={profile.photoFileId} alt={profile.name} />
+                      <div>
+                        <strong className="record-title">{profile.name}</strong>
+                        <small className="table-subtext">Father: {profile.fatherName}</small>
+                      </div>
+                    </div>
+                  </td>
+                  <td>{profile.gender || "—"}</td>
+                  <td>{profile.email}</td>
+                  <td>{profile.idProofType ? `${profile.idProofType}: ${profile.idProofNumber}` : "—"}</td>
+                  <td>
+                    <span className={`badge ${profile.status === "Approved" ? "badge-green" : "badge-amber"}`}>
+                      <i />{profile.status === "Pending" ? "Waiting for approval" : profile.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {!loading && !profiles.length && <tr><td className="empty-row" colSpan="5">No staff or teacher profiles created yet.</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="5">Loading staff profiles…</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function VerifyTeachersPage({ onContextChanged }) {
+  const [pending, setPending] = useState([]);
+  const [notes, setNotes] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function loadPending() {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await readApiResponse(await apiFetch("/api/hrms/profiles/pending"));
+      setPending(Array.isArray(data) ? data : []);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadPending();
+  }, []);
+
+  async function review(profile, decision) {
+    setBusyId(profile.accountId);
+    setError("");
+    setNotice("");
+    try {
+      await readApiResponse(await apiFetch(`/api/hrms/profiles/${encodeURIComponent(profile.accountId)}/review`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ decision, note: notes[profile.accountId] || "" }),
+      }));
+      setNotice(`${profile.name} ${decision === "Approved" ? "verified & approved for attendance" : "rejected"}.`);
+      await loadPending();
+      onContextChanged?.();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  return (
+    <>
+      <div className="page-title-row">
+        <div>
+          <p className="eyebrow">HR & PAYROLL · PRINCIPAL VERIFICATION</p>
+          <h1>Verify teachers</h1>
+          <p className="welcome-subtitle">
+            {pending.length} teacher{pending.length === 1 ? "" : "s"} waiting for approval. Teachers can mark attendance only after verification.
+          </p>
+        </div>
+        <button type="button" className="button button-outline" onClick={loadPending}><RefreshCw size={14} /> Refresh</button>
+      </div>
+
+      {error && <div className="module-error" role="alert">{error}</div>}
+      {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
+
+      {loading ? (
+        <div className="panel timetable-empty">Loading pending verifications…</div>
+      ) : !pending.length ? (
+        <div className="panel timetable-empty"><strong>All caught up!</strong><span>No teachers are currently waiting for verification.</span></div>
+      ) : (
+        <section className="verify-cards-grid">
+          {pending.map((profile) => (
+            <article className="panel verify-card" key={profile.accountId}>
+              <div className="verify-card-top">
+                <AuthenticatedProfileImage fileId={profile.photoFileId} alt={profile.name} className="verify-photo-preview" />
+                <div className="verify-card-meta">
+                  <span className="badge badge-amber"><i />Waiting for approval</span>
+                  <h3>{profile.name}</h3>
+                  <small>{profile.email}</small>
+                </div>
+              </div>
+              <div className="verify-details-list">
+                <div><span>Father Name</span><strong>{profile.fatherName}</strong></div>
+                <div><span>Mother Name</span><strong>{profile.motherName}</strong></div>
+                <div><span>Gender</span><strong>{profile.gender || "—"}</strong></div>
+                <div><span>ID Proof</span><strong>{profile.idProofType ? `${profile.idProofType} · ${profile.idProofNumber}` : "Uploaded"}</strong></div>
+                <div className="verify-address-row"><span>Address</span><strong>{profile.address}</strong></div>
+              </div>
+              {profile.idProofFileId && (
+                <button
+                  type="button"
+                  className="button button-outline"
+                  onClick={() => openAuthenticatedProfileFile(profile.idProofFileId).catch((err) => setError(err.message))}
+                >
+                  <Download size={14} /> View uploaded ID proof
+                </button>
+              )}
+              <input
+                className="verify-note-input"
+                placeholder="Optional note for teacher..."
+                value={notes[profile.accountId] || ""}
+                onChange={(event) => setNotes((current) => ({ ...current, [profile.accountId]: event.target.value }))}
+              />
+              <div className="verify-card-actions">
+                <button
+                  type="button"
+                  className="button button-outline"
+                  disabled={busyId === profile.accountId}
+                  onClick={() => review(profile, "Rejected")}
+                >
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  className="button button-primary"
+                  disabled={busyId === profile.accountId}
+                  onClick={() => review(profile, "Approved")}
+                >
+                  <Check size={15} /> {busyId === profile.accountId ? "Saving..." : "Verify & approve"}
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      )}
+    </>
+  );
+}
+
 function StaffAttendanceHistoryPage({ activeBranch }) {
   const [employees, setEmployees] = useState([]);
   const [accountId, setAccountId] = useState("");
@@ -2615,6 +3122,117 @@ function PublicSite({ onDashboard, onApply, onRole }) {
   );
 }
 
+function TeacherCreateProfileView({ account }) {
+  const [profile, setProfile] = useState(null);
+  const [values, setValues] = useState({
+    name: account?.displayName || "",
+    fatherName: "",
+    motherName: "",
+    gender: "",
+    address: "",
+    email: "",
+    idProofType: "",
+    idProofNumber: "",
+  });
+  const [photoFile, setPhotoFile] = useState(null);
+  const [idProofFile, setIdProofFile] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function loadMyProfile() {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await apiFetch("/api/hrms/profile");
+      if (response.status === 404) {
+        setProfile(null);
+      } else {
+        setProfile(await readApiResponse(response));
+      }
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    loadMyProfile();
+  }, []);
+
+  async function submitRequest(event) {
+    event.preventDefault();
+    if (!photoFile || !idProofFile) {
+      setError("Please upload both your Photo and ID Proof document.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    const formData = new FormData();
+    Object.entries(values).forEach(([key, value]) => formData.append(key, value ?? ""));
+    formData.append("photo", photoFile);
+    formData.append("idProof", idProofFile);
+    try {
+      const saved = await readApiResponse(await apiFetch("/api/hrms/profile", {
+        method: "POST",
+        body: formData,
+      }));
+      setProfile(saved);
+      setNotice("Request submitted! Principal will verify your profile so you can mark attendance.");
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      {profile && (
+        <div className="module-insight">
+          <div className="module-insight-icon"><ShieldCheck size={18} /></div>
+          <div>
+            <strong>Profile status: {profile.status === "Pending" ? "Waiting for principal approval" : profile.status}</strong>
+            <span>
+              {profile.status === "Approved"
+                ? "Your profile is verified. You can mark attendance from the mobile app."
+                : profile.reviewNote || "Principal has been notified to review your submitted details."}
+            </span>
+          </div>
+          <button type="button" onClick={loadMyProfile} aria-label="Refresh status"><RefreshCw size={15} /></button>
+        </div>
+      )}
+      {error && <div className="module-error" role="alert">{error}</div>}
+      {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
+      {loading ? (
+        <div className="panel timetable-empty">Loading your profile…</div>
+      ) : (
+        <form className="panel erp-record-form" onSubmit={submitRequest}>
+          <div className="panel-heading">
+            <div><p className="eyebrow">TEACHER VERIFICATION</p><h2>Create profile</h2></div>
+          </div>
+          <TeacherProfileFormFields
+            values={values}
+            setValues={setValues}
+            photoFile={photoFile}
+            setPhotoFile={setPhotoFile}
+            idProofFile={idProofFile}
+            setIdProofFile={setIdProofFile}
+          />
+          <div className="record-form-actions">
+            <button type="submit" className="button button-primary" disabled={saving || profile?.status === "Pending"}>
+              {saving ? "Submitting..." : profile?.status === "Pending" ? "Waiting for approval" : "Submit request"}
+            </button>
+          </div>
+        </form>
+      )}
+    </>
+  );
+}
+
 function TeacherAttendanceStatusView() {
   const [fromDate, setFromDate] = useState(monthStartIsoDate);
   const [toDate, setToDate] = useState(todayIsoDate);
@@ -2715,7 +3333,7 @@ function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
   }
   const isTeacher = role === "Teacher";
   const links = isTeacher
-    ? ["Dashboard", "Show attendance status", "My classes", "Student attendance", "Homework", "Marks entry", "Timetable", "Leave application"]
+    ? ["Dashboard", "Create profile", "Show attendance status", "My classes", "Student attendance", "Homework", "Marks entry", "Timetable", "Leave application"]
     : ["Dashboard", "My profile", "Attendance", "Fee details", "Exam results", "Homework", "Timetable", "Notices"];
   const pageTitle = section === "Dashboard" ? "Your school day, at a glance." : section;
   const accountClass = account.grade ? `${account.grade}${account.section ? ` · Section ${account.section}` : ""}` : "Class not assigned";
@@ -2726,7 +3344,9 @@ function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
       <div className="portal-body">
         <aside className="portal-sidebar"><p className="eyebrow">{isTeacher ? "TEACHER SPACE" : "STUDENT SPACE"}</p><div className="portal-person"><span className={`avatar ${isTeacher ? "avatar-peach" : "avatar-mint"}`}>{(account.displayName || account.username).slice(0, 2).toUpperCase()}</span><div><strong>{account.displayName}</strong><small>{accountClass}</small></div></div><nav>{links.map((link, index) => <button key={link} className={section === link ? "portal-nav-active" : ""} onClick={() => setSection(link)}>{index === 0 ? <LayoutDashboard size={16} /> : index === 1 ? <Clock3 size={16} /> : index === 2 ? <ClipboardCheck size={16} /> : index === 3 ? <MessageSquareText size={16} /> : index === 4 ? <GraduationCap size={16} /> : index === 5 ? <BookOpen size={16} /> : <CalendarDays size={16} />}{link}</button>)}</nav><div className="portal-sidebar-note"><ShieldCheck size={16} /><span>Signed in securely as {account.username}.</span></div></aside>
         <main className="portal-main"><div className="portal-main-top"><span>{isTeacher ? "TEACHER PORTAL" : "STUDENT PORTAL"} <ChevronRight size={13} /> {section}</span></div><div className="portal-content"><p className="eyebrow">{account.role.toUpperCase()} · AUTHENTICATED</p><h1>{pageTitle}</h1><p className="welcome-subtitle">{accountClass}</p>
-          {isTeacher && section === "Show attendance status" ? (
+          {isTeacher && section === "Create profile" ? (
+            <TeacherCreateProfileView account={account} />
+          ) : isTeacher && section === "Show attendance status" ? (
             <TeacherAttendanceStatusView />
           ) : (
             <>

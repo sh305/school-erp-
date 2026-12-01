@@ -17,15 +17,34 @@ public interface IHrmsService
     Task<AttendancePolicyResponse?> SavePolicyAsync(AttendancePolicyRequest request, CancellationToken cancellationToken);
     Task<TeacherProfileResponse?> GetProfileAsync(string accountId, CancellationToken cancellationToken);
     Task<IReadOnlyList<TeacherProfileResponse>> GetPendingProfilesAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<TeacherProfileResponse>> GetAllProfilesAsync(string? branchCode, CancellationToken cancellationToken);
     Task<HrmsResult<TeacherProfileResponse>> SubmitProfileAsync(
         string accountId,
         string name,
         string fatherName,
         string motherName,
+        string gender,
         string email,
         string address,
+        string idProofType,
+        string idProofNumber,
         IFormFile photo,
         IFormFile idProof,
+        string? branchCode,
+        CancellationToken cancellationToken);
+    Task<HrmsResult<TeacherProfileResponse>> CreateStaffProfileAsync(
+        string? linkedAccountId,
+        string name,
+        string fatherName,
+        string motherName,
+        string gender,
+        string email,
+        string address,
+        string idProofType,
+        string idProofNumber,
+        IFormFile photo,
+        IFormFile idProof,
+        string? branchCode,
         CancellationToken cancellationToken);
     Task<TeacherProfileResponse?> ReviewProfileAsync(
         string accountId,
@@ -212,34 +231,145 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
         return profiles.Select(ToResponse).ToArray();
     }
 
-    public async Task<HrmsResult<TeacherProfileResponse>> SubmitProfileAsync(
+    public async Task<IReadOnlyList<TeacherProfileResponse>> GetAllProfilesAsync(
+        string? branchCode,
+        CancellationToken cancellationToken)
+    {
+        var filter = Builders<TeacherProfile>.Filter.Empty;
+        var normalizedBranch = string.IsNullOrWhiteSpace(branchCode) ||
+                               branchCode.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : branchCode.Trim().ToUpperInvariant();
+        if (normalizedBranch is not null)
+        {
+            filter = Builders<TeacherProfile>.Filter.Or(
+                Builders<TeacherProfile>.Filter.Eq(item => item.BranchCode, normalizedBranch),
+                Builders<TeacherProfile>.Filter.Eq(item => item.BranchCode, null),
+                Builders<TeacherProfile>.Filter.Eq(item => item.BranchCode, string.Empty));
+        }
+
+        var profiles = await _profiles.Find(filter)
+            .SortByDescending(item => item.SubmittedAtUtc)
+            .Limit(300)
+            .ToListAsync(cancellationToken);
+        return profiles.Select(ToResponse).ToArray();
+    }
+
+    public Task<HrmsResult<TeacherProfileResponse>> SubmitProfileAsync(
         string accountId,
         string name,
         string fatherName,
         string motherName,
+        string gender,
         string email,
         string address,
+        string idProofType,
+        string idProofNumber,
         IFormFile photo,
         IFormFile idProof,
+        string? branchCode,
+        CancellationToken cancellationToken) =>
+        SavePendingProfileAsync(
+            accountId,
+            name,
+            fatherName,
+            motherName,
+            gender,
+            email,
+            address,
+            idProofType,
+            idProofNumber,
+            photo,
+            idProof,
+            branchCode,
+            blockIfAlreadyPending: true,
+            cancellationToken);
+
+    public async Task<HrmsResult<TeacherProfileResponse>> CreateStaffProfileAsync(
+        string? linkedAccountId,
+        string name,
+        string fatherName,
+        string motherName,
+        string gender,
+        string email,
+        string address,
+        string idProofType,
+        string idProofNumber,
+        IFormFile photo,
+        IFormFile idProof,
+        string? branchCode,
         CancellationToken cancellationToken)
     {
-        if (new[] { name, fatherName, motherName, email, address }.Any(string.IsNullOrWhiteSpace) ||
+        var resolvedAccountId = string.IsNullOrWhiteSpace(linkedAccountId) ? null : linkedAccountId.Trim();
+        if (resolvedAccountId is null && !string.IsNullOrWhiteSpace(email))
+        {
+            var normalizedEmail = email.Trim().ToUpperInvariant();
+            var matchedAccount = await _accounts
+                .Find(item => item.NormalizedUsername == normalizedEmail)
+                .FirstOrDefaultAsync(cancellationToken);
+            resolvedAccountId = matchedAccount?.Id;
+        }
+        resolvedAccountId ??= $"staff:{ObjectId.GenerateNewId()}";
+
+        return await SavePendingProfileAsync(
+            resolvedAccountId,
+            name,
+            fatherName,
+            motherName,
+            gender,
+            email,
+            address,
+            idProofType,
+            idProofNumber,
+            photo,
+            idProof,
+            branchCode,
+            blockIfAlreadyPending: false,
+            cancellationToken);
+    }
+
+    private async Task<HrmsResult<TeacherProfileResponse>> SavePendingProfileAsync(
+        string accountId,
+        string name,
+        string fatherName,
+        string motherName,
+        string gender,
+        string email,
+        string address,
+        string idProofType,
+        string idProofNumber,
+        IFormFile photo,
+        IFormFile idProof,
+        string? branchCode,
+        bool blockIfAlreadyPending,
+        CancellationToken cancellationToken)
+    {
+        var allowedProofTypes = new[] { "Aadhar Card", "PAN Card", "Voter ID", "Driving Licence" };
+        var allowedGenders = new[] { "Male", "Female", "Other" };
+        if (new[] { name, fatherName, motherName, gender, email, address, idProofType, idProofNumber }.Any(string.IsNullOrWhiteSpace) ||
             name.Length > 120 || fatherName.Length > 120 || motherName.Length > 120 ||
-            email.Length > 254 || address.Length > 1000 ||
+            email.Length > 254 || address.Length > 1000 || idProofNumber.Trim().Length > 60 ||
+            !allowedGenders.Contains(gender.Trim(), StringComparer.OrdinalIgnoreCase) ||
+            !allowedProofTypes.Contains(idProofType.Trim(), StringComparer.OrdinalIgnoreCase) ||
             !email.Contains('@', StringComparison.Ordinal) ||
             !IsAllowedFile(photo, true) ||
             !IsAllowedFile(idProof, false))
         {
             return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
-                "Enter valid profile details and attach a JPEG/PNG photo plus an image or PDF ID proof (maximum 10 MB each).");
+                "Fill all fields (Name, Father Name, Mother Name, Gender, Address, Email, ID Proof type & number) and upload a photo (JPEG/PNG) plus ID proof (image/PDF).");
         }
 
         var existing = await _profiles.Find(item => item.AccountId == accountId).FirstOrDefaultAsync(cancellationToken);
-        if (existing?.Status == "Pending")
+        if (blockIfAlreadyPending && existing?.Status == "Pending")
         {
             return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status409Conflict,
                 "Your profile is already waiting for principal review.");
         }
+
+        var normalizedBranch = string.IsNullOrWhiteSpace(branchCode) ||
+                               branchCode.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : branchCode.Trim().ToUpperInvariant();
 
         var photoId = await StoreFileAsync(photo, "teacher-photo", cancellationToken);
         string? proofId = null;
@@ -253,8 +383,12 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
                 Name = name.Trim(),
                 FatherName = fatherName.Trim(),
                 MotherName = motherName.Trim(),
+                Gender = allowedGenders.First(g => g.Equals(gender.Trim(), StringComparison.OrdinalIgnoreCase)),
                 Email = email.Trim(),
                 Address = address.Trim(),
+                IdProofType = allowedProofTypes.First(t => t.Equals(idProofType.Trim(), StringComparison.OrdinalIgnoreCase)),
+                IdProofNumber = idProofNumber.Trim(),
+                BranchCode = normalizedBranch,
                 Status = "Pending",
                 PhotoFileId = photoId,
                 IdProofFileId = proofId,
@@ -266,9 +400,10 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
                 new ReplaceOptions { IsUpsert = true },
                 cancellationToken);
             profileSaved = true;
+            var pendingTotal = await _profiles.CountDocumentsAsync(item => item.Status == "Pending", cancellationToken: cancellationToken);
             await AddNotificationAsync(
                 "TeacherProfileSubmitted",
-                $"Teacher profile submitted: {profile.Name}",
+                $"{profile.Name} submitted profile for verification ({pendingTotal} waiting for approval).",
                 accountId,
                 cancellationToken);
             return new HrmsResult<TeacherProfileResponse>(ToResponse(profile), StatusCodes.Status201Created);
@@ -665,6 +800,10 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             })
             .ToArray();
 
+        var pendingApprovalsCount = (int)await _profiles.CountDocumentsAsync(
+            item => item.Status == "Pending",
+            cancellationToken: cancellationToken);
+
         return new HrmsDashboardResponse(
             todayDate,
             totalEmployees,
@@ -672,6 +811,7 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             todayPunches.Length,
             absentEmployees.Length,
             lateEmployees.Length,
+            pendingApprovalsCount,
             todayPunches,
             absentEmployees,
             lateEmployees,
@@ -1002,9 +1142,22 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             string.IsNullOrWhiteSpace(geofence.BranchCode) ? "school" : geofence.BranchCode);
 
     private static TeacherProfileResponse ToResponse(TeacherProfile profile) =>
-        new(profile.AccountId, profile.Name, profile.FatherName, profile.MotherName, profile.Email, profile.Address,
-            profile.Status, profile.PhotoFileId, profile.IdProofFileId,
-            new DateTimeOffset(profile.SubmittedAtUtc, TimeSpan.Zero), profile.ReviewNote);
+        new(
+            profile.AccountId,
+            profile.Name,
+            profile.FatherName,
+            profile.MotherName,
+            profile.Gender,
+            profile.Email,
+            profile.Address,
+            profile.IdProofType,
+            profile.IdProofNumber,
+            profile.Status,
+            profile.PhotoFileId,
+            profile.IdProofFileId,
+            new DateTimeOffset(profile.SubmittedAtUtc, TimeSpan.Zero),
+            profile.ReviewNote,
+            profile.BranchCode);
 
     private static AttendanceResponse ToResponse(TeacherAttendance record) =>
         new(record.Id!, record.AccountId, record.TeacherName, record.Date,
