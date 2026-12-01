@@ -37,7 +37,8 @@ public sealed class BearerTokenHandler(
             new Claim(ClaimTypes.Role, account.Role),
             new Claim("displayName", account.DisplayName),
             new Claim("grade", account.Grade ?? string.Empty),
-            new Claim("section", account.Section ?? string.Empty)
+            new Claim("section", account.Section ?? string.Empty),
+            new Claim("branchCode", account.BranchCode ?? string.Empty)
         };
         var identity = new ClaimsIdentity(claims, Scheme.Name);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), Scheme.Name));

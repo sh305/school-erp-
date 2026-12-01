@@ -13,7 +13,7 @@ public sealed class ScreenTransportRoutesModel : ErpScreenModel
     public string? RouteName { get; init; }
 
     [JsonPropertyName("vehicle")]
-    [Display(Name = "Vehicle")]
+    [Display(Name = "Assigned vehicle")]
     [StringLength(2000)]
     public string? Vehicle { get; init; }
 
@@ -23,7 +23,7 @@ public sealed class ScreenTransportRoutesModel : ErpScreenModel
     public string? Driver { get; init; }
 
     [JsonPropertyName("stops")]
-    [Display(Name = "Stops")]
+    [Display(Name = "Stops list")]
     [StringLength(2000)]
     public string? Stops { get; init; }
 

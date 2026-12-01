@@ -3,11 +3,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Branch Access Map screen.</summary>
+/// <summary>Typed fields for the Branch access screen.</summary>
 public sealed class ScreenUserBranchAccessModel : ErpScreenModel
 {
     [JsonPropertyName("userName")]
-    [Display(Name = "Select user")]
+    [Display(Name = "Staff user")]
     [StringLength(2000)]
     [Required]
     public string? UserName { get; init; }
@@ -22,13 +22,8 @@ public sealed class ScreenUserBranchAccessModel : ErpScreenModel
     [StringLength(2000)]
     public string? AllowedBranches { get; init; }
 
-    [JsonPropertyName("branchRoles")]
-    [Display(Name = "Branch-specific roles (Branch = Role)")]
-    [StringLength(2000)]
-    public string? BranchRoles { get; init; }
-
     [JsonPropertyName("canViewConsolidated")]
-    [Display(Name = "Allow combined reports")]
+    [Display(Name = "Allow all-branch summary")]
     public bool? CanViewConsolidated { get; init; }
 
     [JsonPropertyName("allowStudentTransfer")]

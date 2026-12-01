@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Login History & Audit Logs screen.</summary>
+/// <summary>Typed fields for the Login & audit logs screen.</summary>
 public sealed class ScreenSecurityAuditLogsModel : ErpScreenModel
 {
     [JsonPropertyName("timestamp")]

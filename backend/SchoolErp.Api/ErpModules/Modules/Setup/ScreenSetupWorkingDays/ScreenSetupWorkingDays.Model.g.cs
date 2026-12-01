@@ -3,26 +3,23 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Working days & holidays screen.</summary>
+/// <summary>Typed fields for the Holidays & school calendar screen.</summary>
 public sealed class ScreenSetupWorkingDaysModel : ErpScreenModel
 {
-    [JsonPropertyName("applicableBranch")]
-    [Display(Name = "Applicable branch")]
-    [StringLength(2000)]
-    public string? ApplicableBranch { get; init; }
-
-    [JsonPropertyName("weeklyOffDays")]
-    [Display(Name = "Weekly off days")]
-    [StringLength(2000)]
-    public string? WeeklyOffDays { get; init; }
-
     [JsonPropertyName("holidayName")]
     [Display(Name = "Holiday / event name")]
     [StringLength(2000)]
+    [Required]
     public string? HolidayName { get; init; }
+
+    [JsonPropertyName("applicableBranch")]
+    [Display(Name = "Branch / campus")]
+    [StringLength(2000)]
+    public string? ApplicableBranch { get; init; }
 
     [JsonPropertyName("holidayFrom")]
     [Display(Name = "From date")]
+    [Required]
     public DateTimeOffset? HolidayFrom { get; init; }
 
     [JsonPropertyName("holidayTo")]

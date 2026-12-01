@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Image,
+  Platform,
   Pressable,
   ScrollView,
   Text,
@@ -13,7 +14,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Location from "expo-location";
 import * as Sharing from "expo-sharing";
-import MapView, { Circle, Marker, PROVIDER_GOOGLE } from "react-native-maps";
+import { WebView } from "react-native-webview";
 import { apiRequest, API_BASE_URL, getApiAccessToken } from "./api.js";
 import styles from "../styles.js";
 
@@ -459,25 +460,97 @@ export function DoubtScreen({ role, onBack }) {
   );
 }
 
+function buildLeafletMapHtml(lat, lng, radiusMeters) {
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <style>
+    html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; }
+    .pin { width: 18px; height: 18px; border-radius: 999px; background: #216653; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.4); }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script>
+    var map = L.map('map').setView([${lat}, ${lng}], 16);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+    var icon = L.divIcon({ className: '', html: '<div class="pin"></div>', iconSize: [24, 24], iconAnchor: [12, 12] });
+    var marker = L.marker([${lat}, ${lng}], { draggable: true, icon: icon }).addTo(map);
+    var circle = L.circle([${lat}, ${lng}], { radius: ${radiusMeters}, color: '#216653', fillColor: '#216653', fillOpacity: 0.16, weight: 2 }).addTo(map);
+    function sendPick(latlng) {
+      if (window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'pick', latitude: latlng.lat, longitude: latlng.lng }));
+      }
+    }
+    marker.on('dragend', function() {
+      var pos = marker.getLatLng();
+      circle.setLatLng(pos);
+      sendPick(pos);
+    });
+    map.on('click', function(e) {
+      marker.setLatLng(e.latlng);
+      circle.setLatLng(e.latlng);
+      sendPick(e.latlng);
+    });
+    window.setSchoolPin = function(nextLat, nextLng, nextRadius) {
+      marker.setLatLng([nextLat, nextLng]);
+      circle.setLatLng([nextLat, nextLng]);
+      circle.setRadius(nextRadius);
+      map.panTo([nextLat, nextLng]);
+    };
+  </script>
+</body>
+</html>`;
+}
+
 function GeofenceScreen({ onBack }) {
-  const [current, setCurrent] = useState({ ...startCoordinates, radiusMeters: 300, enabled: false });
-  const [center, setCenter] = useState({ latitude: current.latitude, longitude: current.longitude });
-  const [radius, setRadius] = useState(String(current.radiusMeters || 300));
+  const webViewRef = useRef(null);
+  const [branches, setBranches] = useState([]);
+  const [selectedBranch, setSelectedBranch] = useState("school");
+  const [current, setCurrent] = useState({ ...startCoordinates, radiusMeters: 300, enabled: false, branchCode: "school" });
+  const [center, setCenter] = useState({ latitude: startCoordinates.latitude, longitude: startCoordinates.longitude });
+  const [radius, setRadius] = useState("300");
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [searching, setSearching] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const leafletHtml = useMemo(
+    () => buildLeafletMapHtml(startCoordinates.latitude, startCoordinates.longitude, 300),
+    [],
+  );
 
-  async function loadGeofence() {
+  function syncWebViewPin(lat = center.latitude, lng = center.longitude, rad = radius) {
+    const safeRadius = Math.max(30, Math.min(3000, Number(rad) || 300));
+    webViewRef.current?.injectJavaScript(
+      `window.setSchoolPin && window.setSchoolPin(${Number(lat)}, ${Number(lng)}, ${safeRadius}); true;`,
+    );
+  }
+
+  useEffect(() => {
+    syncWebViewPin(center.latitude, center.longitude, radius);
+  }, [center.latitude, center.longitude, radius]);
+
+  async function loadGeofence(branchCode = selectedBranch) {
     setLoading(true);
     setError("");
     try {
-      const saved = await apiRequest("/api/hrms/geofence").catch((requestError) => {
-        if (requestError.status === 404) return null;
-        throw requestError;
-      });
+      const [contextData, saved] = await Promise.all([
+        apiRequest("/api/erp/context").catch(() => null),
+        apiRequest(`/api/hrms/geofence?branch=${encodeURIComponent(branchCode)}`).catch((requestError) => {
+          if (requestError.status === 404) return null;
+          throw requestError;
+        }),
+      ]);
+      if (contextData?.branches) setBranches(contextData.branches);
       if (saved) {
         setCurrent(saved);
         setCenter({ latitude: saved.latitude, longitude: saved.longitude });
         setRadius(String(saved.radiusMeters));
+      } else {
+        setCurrent({ ...startCoordinates, radiusMeters: 300, enabled: false, branchCode });
       }
     } catch (requestError) {
       setError(requestError.message);
@@ -486,7 +559,28 @@ function GeofenceScreen({ onBack }) {
     }
   }
 
-  useEffect(() => { loadGeofence(); }, []);
+  useEffect(() => { loadGeofence(selectedBranch); }, [selectedBranch]);
+
+  async function searchPlace() {
+    if (!placeQuery.trim()) return;
+    setSearching(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(placeQuery.trim())}`,
+      );
+      const results = await response.json();
+      if (!Array.isArray(results) || results.length === 0) {
+        setError("Place not found. Add your city name or tap 'Use my current location'.");
+      } else {
+        setCenter({ latitude: Number(results[0].lat), longitude: Number(results[0].lon) });
+      }
+    } catch {
+      setError("Could not search location right now. Tap the map or use current location.");
+    } finally {
+      setSearching(false);
+    }
+  }
 
   async function useCurrentLocation() {
     try {
@@ -511,28 +605,71 @@ function GeofenceScreen({ onBack }) {
       const saved = await apiRequest("/api/hrms/geofence", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...center, radiusMeters }),
+        body: JSON.stringify({ ...center, radiusMeters, branchCode: selectedBranch }),
       });
       setCurrent(saved);
-      Alert.alert("School boundary saved", `Teacher punch is allowed inside ${radiusMeters} metres.`);
+      const label = selectedBranch === "school" ? "School" : `Branch ${selectedBranch}`;
+      Alert.alert(`${label} boundary saved`, `Teacher punch is allowed inside ${radiusMeters} metres.`);
     } catch (requestError) {
       setError(requestError.message);
     }
   }
 
+  function handleMapMessage(event) {
+    try {
+      const payload = JSON.parse(event.nativeEvent.data);
+      if (payload.type === "pick" && Number.isFinite(payload.latitude) && Number.isFinite(payload.longitude)) {
+        setCenter({ latitude: payload.latitude, longitude: payload.longitude });
+      }
+    } catch {
+      // Ignore malformed messages from WebView.
+    }
+  }
+
   return (
     <WorkflowPage title="School geofence" subtitle="Principal sets the school location and allowed punch radius." onBack={onBack}>
-      <InfoBanner title="Google Maps setup" body="The restricted Google Maps key is read from EXPO_PUBLIC_GOOGLE_MAPS_API_KEY in the native build. No key is included in this project." />
-      <MapView
-        provider={PROVIDER_GOOGLE}
-        style={styles.geofenceMap}
-        region={{ ...center, latitudeDelta: 0.008, longitudeDelta: 0.008 }}
-        onLongPress={({ nativeEvent }) => setCenter(nativeEvent.coordinate)}
-      >
-        <Marker coordinate={center} draggable onDragEnd={({ nativeEvent }) => setCenter(nativeEvent.coordinate)} title="School centre" />
-        <Circle center={center} radius={Number(radius) || 300} strokeColor="#216653" fillColor="rgba(33,102,83,0.16)" />
-      </MapView>
-      <Text style={styles.cardDetail}>Long-press the map or drag the pin to the campus centre.</Text>
+      <InfoBanner title="OpenStreetMap (Free · No API key)" body="Tap the map or drag the pin to your school campus. Single schools use Default; multi-branch schools can select each branch below." />
+      {branches.length > 0 && (
+        <>
+          <Text style={styles.inputLabel}>Select branch</Text>
+          <View style={styles.optionWrap}>
+            <Choice label="Default school" active={selectedBranch === "school"} onPress={() => setSelectedBranch("school")} />
+            {branches.map((branch) => {
+              const code = (branch.code || branch.name).trim();
+              return (
+                <Choice
+                  key={code}
+                  label={branch.code ? `${branch.code} · ${branch.name}` : branch.name}
+                  active={selectedBranch === code}
+                  onPress={() => setSelectedBranch(code)}
+                />
+              );
+            })}
+          </View>
+        </>
+      )}
+      <InputField label="Search school / area / city" value={placeQuery} onChangeText={setPlaceQuery} />
+      <SecondaryButton label={searching ? "Searching…" : "Find on map"} onPress={searchPlace} />
+      {Platform.OS === "web" ? (
+        <View style={styles.infoCard}>
+          <Text style={styles.infoTitle}>Selected coordinates</Text>
+          <Text style={styles.bodyText}>{center.latitude.toFixed(5)}, {center.longitude.toFixed(5)}</Text>
+        </View>
+      ) : (
+        <View style={styles.geofenceMap}>
+          <WebView
+            ref={webViewRef}
+            source={{ html: leafletHtml }}
+            onMessage={handleMapMessage}
+            onLoadEnd={() => syncWebViewPin(center.latitude, center.longitude, radius)}
+            nestedScrollEnabled
+            javaScriptEnabled
+            domStorageEnabled
+            style={{ flex: 1 }}
+          />
+        </View>
+      )}
+      <Text style={styles.cardDetail}>Tap anywhere on the map or drag the green pin to the campus centre.</Text>
       <InputField label="Allowed radius (metres)" value={radius} onChangeText={setRadius} keyboardType="number-pad" />
       <View style={styles.buttonRow}>
         <SecondaryButton label="Use my current location" onPress={useCurrentLocation} />
@@ -540,7 +677,7 @@ function GeofenceScreen({ onBack }) {
       </View>
       {!!error && <Text style={styles.errorText}>{error}</Text>}
       {loading && <Text style={styles.cardDetail}>Loading saved boundary…</Text>}
-      <InfoBanner title={current.enabled ? "Boundary active" : "Boundary not active"} body={`${current.latitude.toFixed(5)}, ${current.longitude.toFixed(5)} · ${current.radiusMeters} m radius. The server uses this boundary when validating teacher attendance.`} />
+      <InfoBanner title={current.enabled ? `Boundary active (${selectedBranch === "school" ? "Default" : selectedBranch})` : `Boundary not set (${selectedBranch === "school" ? "Default" : selectedBranch})`} body={`${current.latitude.toFixed(5)}, ${current.longitude.toFixed(5)} · ${current.radiusMeters} m radius. The server checks this boundary on teacher attendance.`} />
     </WorkflowPage>
   );
 }

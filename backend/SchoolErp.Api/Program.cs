@@ -76,6 +76,94 @@ app.MapOpenApi().AllowAnonymous();
 
 app.MapGet("/api/health", () => Results.Ok(new { status = "ok", service = "School ERP API" }))
     .AllowAnonymous();
+app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
+{
+    var records = database.GetCollection<ErpRecord>("erpRecords");
+    var contextModuleIds = new[]
+    {
+        "setup-organization-profile",
+        "setup-branch-master",
+        "setup-academic-session",
+        "setup-classes-sections",
+        "classes-sections",
+        "setup-subjects-streams",
+        "subjects",
+        "employees",
+        "student-directory"
+    };
+    var matchingRecords = await records
+        .Find(Builders<ErpRecord>.Filter.In(record => record.ModuleId, contextModuleIds))
+        .Limit(1000)
+        .ToListAsync(cancellationToken);
+
+    var profile = matchingRecords.FirstOrDefault(r => r.ModuleId == "setup-organization-profile");
+    var branches = matchingRecords
+        .Where(r => r.ModuleId == "setup-branch-master")
+        .Select(r => new
+        {
+            code = ReadErpField(r, "branchCode"),
+            name = ReadErpField(r, "branchName") is { Length: > 0 } n ? n : r.Title,
+            board = ReadErpField(r, "board"),
+            principalName = ReadErpField(r, "principalName"),
+            active = !string.Equals(ReadErpField(r, "branchStatus"), "false", StringComparison.OrdinalIgnoreCase)
+        })
+        .Where(b => !string.IsNullOrWhiteSpace(b.code) || !string.IsNullOrWhiteSpace(b.name))
+        .ToList();
+
+    var sessions = matchingRecords.Where(r => r.ModuleId == "setup-academic-session").ToList();
+    var activeSession = sessions.FirstOrDefault(r =>
+            string.Equals(ReadErpField(r, "activeSession"), "true", StringComparison.OrdinalIgnoreCase))
+        ?? sessions.FirstOrDefault();
+
+    var classes = matchingRecords
+        .Where(r => r.ModuleId is "setup-classes-sections" or "classes-sections")
+        .Select(r => ReadErpField(r, "className") is { Length: > 0 } c ? c : ReadErpField(r, "grade"))
+        .Where(c => !string.IsNullOrWhiteSpace(c))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var subjects = matchingRecords
+        .Where(r => r.ModuleId is "setup-subjects-streams" or "subjects")
+        .Select(r => ReadErpField(r, "subjectName"))
+        .Where(s => !string.IsNullOrWhiteSpace(s))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var teachers = matchingRecords
+        .Where(r => r.ModuleId == "employees")
+        .Select(r => ReadErpField(r, "fullName") is { Length: > 0 } name ? name : r.Title)
+        .Where(t => !string.IsNullOrWhiteSpace(t))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var studentCount = matchingRecords.Count(r => r.ModuleId == "student-directory");
+
+    return Results.Ok(new
+    {
+        school = new
+        {
+            name = profile is not null ? (ReadErpField(profile, "trustName") is { Length: > 0 } s ? s : profile.Title) : "",
+            email = profile is not null ? ReadErpField(profile, "headOfficeEmail") : "",
+            phone = profile is not null ? ReadErpField(profile, "headOfficePhone") : "",
+            address = profile is not null ? ReadErpField(profile, "headOfficeAddress") : "",
+            website = profile is not null ? ReadErpField(profile, "websiteUrl") : ""
+        },
+        branches,
+        activeSession = activeSession is not null ? (ReadErpField(activeSession, "sessionTitle") is { Length: > 0 } y ? y : activeSession.Title) : "",
+        classes,
+        subjects,
+        teachers,
+        checklist = new
+        {
+            hasProfile = profile is not null,
+            hasBranch = branches.Count > 0,
+            hasSession = sessions.Count > 0,
+            hasClasses = classes.Count > 0,
+            hasStaff = teachers.Count > 0,
+            hasStudents = studentCount > 0
+        }
+    });
+});
 app.MapAuthEndpoints();
 app.MapHrmsEndpoints();
 app.MapQuizEndpoints();
@@ -223,7 +311,7 @@ app.MapPost("/api/lms/timetables/generate", async (
     return Results.Ok(timetable);
 });
 
-app.MapGet("/api/lms/recorded-lessons", async (ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
+app.MapGet("/api/lms/recorded-lessons", async (HttpContext httpContext, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
 {
     if (!IsSchoolAdministrator(user) && !user.IsInRole("Teacher") && !user.IsInRole("Student"))
     {
@@ -243,10 +331,19 @@ app.MapGet("/api/lms/recorded-lessons", async (ClaimsPrincipal user, IMongoDatab
         Section = ReadMetadata(file, "section"),
         Subject = ReadMetadata(file, "subject"),
         Teacher = ReadMetadata(file, "teacher"),
+        Description = ReadMetadata(file, "description"),
+        BranchCode = ReadMetadata(file, "branchCode"),
         ContentType = ReadMetadata(file, "contentType"),
         Size = file.GetValue("length", 0).ToInt64(),
         UploadedAtUtc = file.GetValue("uploadDate", BsonNull.Value).ToString()
     });
+    var activeBranch = (httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault() ?? string.Empty).Trim();
+    if (!string.IsNullOrEmpty(activeBranch) && !activeBranch.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+    {
+        lessons = lessons.Where(lesson =>
+            string.IsNullOrWhiteSpace(lesson.BranchCode) ||
+            string.Equals(lesson.BranchCode, activeBranch, StringComparison.OrdinalIgnoreCase));
+    }
     if ((user.IsInRole("Student") || user.IsInRole("Teacher")) && !IsSchoolAdministrator(user))
     {
         var grade = user.FindFirstValue("grade");
@@ -260,6 +357,7 @@ app.MapGet("/api/lms/recorded-lessons", async (ClaimsPrincipal user, IMongoDatab
 });
 
 app.MapPost("/api/lms/recorded-lessons", async (
+    HttpContext httpContext,
     [Microsoft.AspNetCore.Mvc.FromForm] string title,
     [Microsoft.AspNetCore.Mvc.FromForm] string grade,
     [Microsoft.AspNetCore.Mvc.FromForm] string section,
@@ -304,6 +402,12 @@ app.MapPost("/api/lms/recorded-lessons", async (
         return Results.BadRequest(new { message = "Upload an MP4, WebM, MOV, or M4V video." });
     }
 
+    var branchCode = (httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault() ?? string.Empty).Trim();
+    if (branchCode.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+    {
+        branchCode = string.Empty;
+    }
+
     var bucket = new GridFSBucket(database, new GridFSBucketOptions { BucketName = "recordedLessons" });
     var metadata = new BsonDocument
     {
@@ -313,6 +417,7 @@ app.MapPost("/api/lms/recorded-lessons", async (
         { "subject", subject.Trim() },
         { "teacher", user.FindFirstValue("displayName") ?? teacher?.Trim() ?? string.Empty },
         { "description", description?.Trim() ?? string.Empty },
+        { "branchCode", branchCode },
         { "uploadedByAccountId", user.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty },
         { "contentType", GetVideoContentType(extension) },
         { "uploadedAtUtc", DateTime.UtcNow }

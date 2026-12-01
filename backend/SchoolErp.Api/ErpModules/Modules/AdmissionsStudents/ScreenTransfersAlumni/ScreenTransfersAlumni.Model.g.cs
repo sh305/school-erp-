@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Transfers & alumni screen.</summary>
+/// <summary>Typed fields for the Transfers & TC screen.</summary>
 public sealed class ScreenTransfersAlumniModel : ErpScreenModel
 {
     [JsonPropertyName("studentName")]
@@ -13,7 +13,7 @@ public sealed class ScreenTransfersAlumniModel : ErpScreenModel
     public string? StudentName { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Last grade")]
+    [Display(Name = "Last class")]
     [StringLength(2000)]
     public string? Grade { get; init; }
 
@@ -22,9 +22,14 @@ public sealed class ScreenTransfersAlumniModel : ErpScreenModel
     public DateTimeOffset? LeavingDate { get; init; }
 
     [JsonPropertyName("destination")]
-    [Display(Name = "New school / destination")]
+    [Display(Name = "New school / reason")]
     [StringLength(2000)]
     public string? Destination { get; init; }
+
+    [JsonPropertyName("branch")]
+    [Display(Name = "Branch / campus")]
+    [StringLength(2000)]
+    public string? Branch { get; init; }
 
     [JsonPropertyName("status")]
     [Display(Name = "Status")]

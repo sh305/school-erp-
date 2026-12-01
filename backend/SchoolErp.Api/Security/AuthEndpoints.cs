@@ -35,7 +35,8 @@ public static class AuthEndpoints
                     user.FindFirstValue("displayName") ?? string.Empty,
                     user.FindFirstValue(ClaimTypes.Role) ?? string.Empty,
                     NullIfEmpty(user.FindFirstValue("grade")),
-                    NullIfEmpty(user.FindFirstValue("section")))))
+                    NullIfEmpty(user.FindFirstValue("section")),
+                    NullIfEmpty(user.FindFirstValue("branchCode")))))
             .WithName("GetCurrentAccount")
             .WithSummary("Get the signed-in account.")
             .Produces<AccountResponse>()

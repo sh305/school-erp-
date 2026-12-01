@@ -13,11 +13,11 @@ public sealed class ScreenEventsCalendarModel : ErpScreenModel
     public string? Title { get; init; }
 
     [JsonPropertyName("date")]
-    [Display(Name = "Date")]
+    [Display(Name = "Event date")]
     public DateTimeOffset? Date { get; init; }
 
     [JsonPropertyName("location")]
-    [Display(Name = "Location")]
+    [Display(Name = "Venue")]
     [StringLength(2000)]
     public string? Location { get; init; }
 

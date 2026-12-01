@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Room master screen.</summary>
+/// <summary>Typed fields for the Rooms & beds screen.</summary>
 public sealed class ScreenHostelRoomMasterModel : ErpScreenModel
 {
     [JsonPropertyName("roomNumber")]
@@ -15,6 +15,7 @@ public sealed class ScreenHostelRoomMasterModel : ErpScreenModel
     [JsonPropertyName("houseName")]
     [Display(Name = "Hostel / house")]
     [StringLength(2000)]
+    [Required]
     public string? HouseName { get; init; }
 
     [JsonPropertyName("floor")]

@@ -1,7 +1,7 @@
 // Generated from src/erpModules.js by npm run generate:erp-contracts.
 #nullable enable
 
-/// <summary>Screen-specific service contract for Issue & return policies.</summary>
+/// <summary>Screen-specific service contract for Rules & overdue fines.</summary>
 public interface IScreenLibraryPoliciesService : IErpScreenService
 {
 }

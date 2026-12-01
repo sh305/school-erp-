@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Role Menu Permissions screen.</summary>
+/// <summary>Typed fields for the Menu permissions screen.</summary>
 public sealed class ScreenRoleMenuPermissionsModel : ErpScreenModel
 {
     [JsonPropertyName("roleName")]

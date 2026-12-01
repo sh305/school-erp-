@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Subjects & streams screen.</summary>
+/// <summary>Typed fields for the Subjects screen.</summary>
 public sealed class ScreenSetupSubjectsStreamsModel : ErpScreenModel
 {
     [JsonPropertyName("subjectName")]
@@ -29,12 +29,12 @@ public sealed class ScreenSetupSubjectsStreamsModel : ErpScreenModel
     public string? SubjectCategory { get; init; }
 
     [JsonPropertyName("applicableStream")]
-    [Display(Name = "Applicable stream (Classes 11–12)")]
+    [Display(Name = "Stream (for 11th–12th)")]
     [StringLength(2000)]
     public string? ApplicableStream { get; init; }
 
     [JsonPropertyName("includeInGpa")]
-    [Display(Name = "Include in report card GPA")]
+    [Display(Name = "Include in report card")]
     public bool? IncludeInGpa { get; init; }
 
 }

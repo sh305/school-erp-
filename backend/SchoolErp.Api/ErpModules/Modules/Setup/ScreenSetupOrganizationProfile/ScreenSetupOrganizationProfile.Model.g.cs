@@ -3,38 +3,38 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Organization profile screen.</summary>
+/// <summary>Typed fields for the School profile screen.</summary>
 public sealed class ScreenSetupOrganizationProfileModel : ErpScreenModel
 {
     [JsonPropertyName("trustName")]
-    [Display(Name = "Organization / trust name")]
+    [Display(Name = "School / organization name")]
     [StringLength(2000)]
     [Required]
     public string? TrustName { get; init; }
 
     [JsonPropertyName("registrationNumber")]
-    [Display(Name = "Registration / trust number")]
+    [Display(Name = "Registration / trust no.")]
     [StringLength(2000)]
     public string? RegistrationNumber { get; init; }
 
     [JsonPropertyName("headOfficeEmail")]
-    [Display(Name = "Head office email")]
+    [Display(Name = "School email")]
     [StringLength(2000)]
     [Required]
     public string? HeadOfficeEmail { get; init; }
 
     [JsonPropertyName("headOfficePhone")]
-    [Display(Name = "Head office contact phone")]
+    [Display(Name = "Contact phone")]
     [StringLength(2000)]
     public string? HeadOfficePhone { get; init; }
 
     [JsonPropertyName("headOfficeAddress")]
-    [Display(Name = "Head office full address")]
+    [Display(Name = "School address")]
     [StringLength(2000)]
     public string? HeadOfficeAddress { get; init; }
 
     [JsonPropertyName("organizationLogo")]
-    [Display(Name = "Organization logo (PNG/SVG)")]
+    [Display(Name = "School logo (PNG/JPG)")]
     [StringLength(2000)]
     public string? OrganizationLogo { get; init; }
 
@@ -42,9 +42,5 @@ public sealed class ScreenSetupOrganizationProfileModel : ErpScreenModel
     [Display(Name = "Website URL")]
     [StringLength(2000)]
     public string? WebsiteUrl { get; init; }
-
-    [JsonPropertyName("multiBranchMode")]
-    [Display(Name = "Multi-branch mode")]
-    public bool? MultiBranchMode { get; init; }
 
 }

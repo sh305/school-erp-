@@ -17,6 +17,7 @@ public static class ErpScreenEndpointMapper
         var route = $"/api/erp/{moduleId}/records";
 
         endpoints.MapGet(route, async Task<IResult> (
+            HttpContext httpContext,
             ClaimsPrincipal user,
             IServiceProvider services,
             CancellationToken cancellationToken) =>
@@ -26,8 +27,9 @@ public static class ErpScreenEndpointMapper
                 return Results.Forbid();
             }
 
+            var branchCode = ReadBranchCode(httpContext);
             var service = (IErpScreenService)services.GetRequiredService(serviceType);
-            var records = (await service.GetRecordsAsync(cancellationToken)).ToList();
+            var records = (await service.GetRecordsAsync(cancellationToken, branchCode)).ToList();
             if (!ErpRecordAuthorization.IsSchoolAdministrator(user) &&
                 (user.IsInRole("Student") || user.IsInRole("Teacher")))
             {
@@ -60,6 +62,7 @@ public static class ErpScreenEndpointMapper
         .Produces(StatusCodes.Status403Forbidden);
 
         endpoints.MapPost(route, async Task<IResult> (
+            HttpContext httpContext,
             SaveErpRecordRequest request,
             ClaimsPrincipal user,
             IServiceProvider services,
@@ -71,7 +74,7 @@ public static class ErpScreenEndpointMapper
             }
 
             var service = (IErpScreenService)services.GetRequiredService(serviceType);
-            var result = await service.CreateAsync(request, user, cancellationToken);
+            var result = await service.CreateAsync(request, user, cancellationToken, ReadBranchCode(httpContext));
             if (result.Status != ErpScreenMutationStatus.Succeeded)
             {
                 return ToErrorResult(result);
@@ -89,6 +92,7 @@ public static class ErpScreenEndpointMapper
         .Produces(StatusCodes.Status403Forbidden);
 
         endpoints.MapPut($"{route}/{{id}}", async Task<IResult> (
+            HttpContext httpContext,
             string id,
             SaveErpRecordRequest request,
             ClaimsPrincipal user,
@@ -106,7 +110,7 @@ public static class ErpScreenEndpointMapper
             }
 
             var service = (IErpScreenService)services.GetRequiredService(serviceType);
-            var result = await service.UpdateAsync(id, request, user, cancellationToken);
+            var result = await service.UpdateAsync(id, request, user, cancellationToken, ReadBranchCode(httpContext));
             if (result.Status != ErpScreenMutationStatus.Succeeded)
             {
                 return ToErrorResult(result);
@@ -157,6 +161,10 @@ public static class ErpScreenEndpointMapper
         .Produces(StatusCodes.Status403Forbidden)
         .Produces(StatusCodes.Status404NotFound);
     }
+
+    private static string? ReadBranchCode(HttpContext httpContext) =>
+        httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault()
+        ?? httpContext.Request.Query["branch"].FirstOrDefault();
 
     private static IResult ToErrorResult(ErpScreenMutationResult result) =>
         result.Status switch

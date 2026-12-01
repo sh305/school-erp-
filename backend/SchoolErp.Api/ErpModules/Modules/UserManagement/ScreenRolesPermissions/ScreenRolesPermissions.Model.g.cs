@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Role Master screen.</summary>
+/// <summary>Typed fields for the Roles screen.</summary>
 public sealed class ScreenRolesPermissionsModel : ErpScreenModel
 {
     [JsonPropertyName("roleName")]
@@ -18,20 +18,10 @@ public sealed class ScreenRolesPermissionsModel : ErpScreenModel
     [Required]
     public string? RoleCode { get; init; }
 
-    [JsonPropertyName("hierarchyLevel")]
-    [Display(Name = "Hierarchy level")]
-    [StringLength(2000)]
-    public string? HierarchyLevel { get; init; }
-
     [JsonPropertyName("dataScope")]
-    [Display(Name = "Data visibility scope")]
+    [Display(Name = "Visibility scope")]
     [StringLength(2000)]
     public string? DataScope { get; init; }
-
-    [JsonPropertyName("applicableTo")]
-    [Display(Name = "Applicable to")]
-    [StringLength(2000)]
-    public string? ApplicableTo { get; init; }
 
     [JsonPropertyName("description")]
     [Display(Name = "Role description")]
@@ -39,7 +29,7 @@ public sealed class ScreenRolesPermissionsModel : ErpScreenModel
     public string? Description { get; init; }
 
     [JsonPropertyName("status")]
-    [Display(Name = "Role status")]
+    [Display(Name = "Status")]
     [StringLength(2000)]
     public string? Status { get; init; }
 

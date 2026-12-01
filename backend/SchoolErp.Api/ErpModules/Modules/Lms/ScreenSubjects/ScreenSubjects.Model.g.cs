@@ -19,12 +19,12 @@ public sealed class ScreenSubjectsModel : ErpScreenModel
     public string? SubjectName { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
     public string? Grade { get; init; }
 
     [JsonPropertyName("teacher")]
-    [Display(Name = "Assigned teacher")]
+    [Display(Name = "Default teacher")]
     [StringLength(2000)]
     public string? Teacher { get; init; }
 

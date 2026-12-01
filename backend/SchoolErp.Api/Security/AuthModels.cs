@@ -11,7 +11,8 @@ public sealed record CreateAccountRequest(
     string DisplayName,
     string Role,
     string? Grade,
-    string? Section);
+    string? Section,
+    string? BranchCode = null);
 
 /// <summary>Authenticated user information and its opaque bearer token.</summary>
 public sealed record LoginResponse(string AccessToken, DateTimeOffset ExpiresAt, AccountResponse User);
@@ -23,7 +24,8 @@ public sealed record AccountResponse(
     string DisplayName,
     string Role,
     string? Grade,
-    string? Section);
+    string? Section,
+    string? BranchCode = null);
 
 /// <summary>Account fields stored in MongoDB; the password is stored only as a salted hash.</summary>
 public sealed class AuthAccount
@@ -39,6 +41,7 @@ public sealed class AuthAccount
     public required string PasswordHash { get; set; }
     public string? Grade { get; set; }
     public string? Section { get; set; }
+    public string? BranchCode { get; set; }
     public bool IsActive { get; set; } = true;
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }

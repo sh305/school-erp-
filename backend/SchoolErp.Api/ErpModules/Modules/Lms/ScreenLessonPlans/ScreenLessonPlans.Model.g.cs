@@ -3,19 +3,25 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Lesson plans screen.</summary>
+/// <summary>Typed fields for the Lesson plans & diary screen.</summary>
 public sealed class ScreenLessonPlansModel : ErpScreenModel
 {
     [JsonPropertyName("title")]
-    [Display(Name = "Lesson title")]
+    [Display(Name = "Topic / lesson plan")]
     [StringLength(2000)]
     [Required]
     public string? Title { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
+    [Required]
     public string? Grade { get; init; }
+
+    [JsonPropertyName("section")]
+    [Display(Name = "Section")]
+    [StringLength(2000)]
+    public string? Section { get; init; }
 
     [JsonPropertyName("subject")]
     [Display(Name = "Subject")]
@@ -28,7 +34,7 @@ public sealed class ScreenLessonPlansModel : ErpScreenModel
     public string? Teacher { get; init; }
 
     [JsonPropertyName("date")]
-    [Display(Name = "Lesson date")]
+    [Display(Name = "Date")]
     public DateTimeOffset? Date { get; init; }
 
 }

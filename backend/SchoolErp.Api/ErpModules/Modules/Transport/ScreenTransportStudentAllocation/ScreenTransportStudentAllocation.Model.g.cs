@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Student transport allocation screen.</summary>
+/// <summary>Typed fields for the Student transport screen.</summary>
 public sealed class ScreenTransportStudentAllocationModel : ErpScreenModel
 {
     [JsonPropertyName("studentId")]
@@ -30,7 +30,7 @@ public sealed class ScreenTransportStudentAllocationModel : ErpScreenModel
     public string? RouteName { get; init; }
 
     [JsonPropertyName("pickupPoint")]
-    [Display(Name = "Pickup point")]
+    [Display(Name = "Pickup stop")]
     [StringLength(2000)]
     public string? PickupPoint { get; init; }
 

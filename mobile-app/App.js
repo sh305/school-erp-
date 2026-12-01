@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+import { CameraView, useCameraPermissions, useMicrophonePermissions } from "expo-camera";
 import * as DocumentPicker from "expo-document-picker";
 import { VideoView, useVideoPlayer } from "expo-video";
 import * as FileSystem from "expo-file-system/legacy";
@@ -473,7 +474,18 @@ function ModulePicker({ account, onSelect }) {
 }
 
 const moduleTones = ["#e8f2ed", "#edf0f7", "#e7f2ef", "#f7eee7", "#f2edf7", "#eef1e6", "#e8f1f5"];
-const moduleGlyphs = { setup: "⚙", "user-management": "♙", lms: "▤", library: "▥", hrms: "♧", hostel: "⌂", transport: "↗" };
+const moduleGlyphs = {
+  setup: "⚙",
+  admissions: "✎",
+  finance: "₹",
+  lms: "▤",
+  hrms: "♧",
+  communication: "✉",
+  transport: "↗",
+  library: "▥",
+  hostel: "⌂",
+  "user-management": "♙",
+};
 
 function ModuleScreen({ module, navigation, onOpenPage }) {
   return (
@@ -920,6 +932,7 @@ function RolePermissionsScreen({ onBack }) {
 
 function AccountManagementScreen({ onBack }) {
   const [accounts, setAccounts] = useState([]);
+  const [branches, setBranches] = useState([]);
   const [values, setValues] = useState({
     username: "",
     displayName: "",
@@ -927,6 +940,7 @@ function AccountManagementScreen({ onBack }) {
     role: "Teacher",
     grade: "",
     section: "",
+    branchCode: "",
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -936,8 +950,12 @@ function AccountManagementScreen({ onBack }) {
     setLoading(true);
     setError("");
     try {
-      const data = await apiRequest("/api/auth/accounts");
+      const [data, contextData] = await Promise.all([
+        apiRequest("/api/auth/accounts"),
+        apiRequest("/api/erp/context").catch(() => null),
+      ]);
       setAccounts(Array.isArray(data) ? data : []);
+      if (contextData?.branches) setBranches(contextData.branches);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -956,7 +974,7 @@ function AccountManagementScreen({ onBack }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(values),
       });
-      setValues({ username: "", displayName: "", password: "", role: "Teacher", grade: "", section: "" });
+      setValues({ username: "", displayName: "", password: "", role: "Teacher", grade: "", section: "", branchCode: "" });
       await loadAccounts();
       Alert.alert("Account created", "Share the login details with the staff member or student securely.");
     } catch (requestError) {
@@ -981,6 +999,25 @@ function AccountManagementScreen({ onBack }) {
           <Choice key={role} label={role} active={values.role === role} onPress={() => setValues((current) => ({ ...current, role }))} />
         ))}
       </View>
+      {branches.length > 0 && (
+        <>
+          <Text style={styles.inputLabel}>Assigned branch (for attendance geofence)</Text>
+          <View style={styles.optionWrap}>
+            <Choice label="Default school" active={!values.branchCode} onPress={() => setValues((current) => ({ ...current, branchCode: "" }))} />
+            {branches.map((branch) => {
+              const code = (branch.code || branch.name).trim();
+              return (
+                <Choice
+                  key={code}
+                  label={branch.code ? `${branch.code} · ${branch.name}` : branch.name}
+                  active={values.branchCode === code}
+                  onPress={() => setValues((current) => ({ ...current, branchCode: code }))}
+                />
+              );
+            })}
+          </View>
+        </>
+      )}
       {["Student", "Teacher"].includes(values.role) && (
         <View style={styles.fieldRow}>
           <FieldInput style={styles.fieldRowItem} label="Grade" value={values.grade} onChangeText={(text) => setValues((current) => ({ ...current, grade: text }))} />
@@ -996,7 +1033,7 @@ function AccountManagementScreen({ onBack }) {
       {loading ? <Text style={styles.bodyText}>Loading accounts…</Text> : accounts.map((account) => (
         <View key={account.id} style={styles.recordCard}>
           <Text style={styles.recordTitle}>{account.displayName} · {account.role}</Text>
-          <Text style={styles.recordDetail}>{account.username}{account.grade ? ` · Grade ${account.grade} ${account.section || ""}` : ""}</Text>
+          <Text style={styles.recordDetail}>{account.username}{account.grade ? ` · Grade ${account.grade} ${account.section || ""}` : ""}{account.branchCode ? ` · Branch ${account.branchCode}` : ""}</Text>
         </View>
       ))}
     </PageScroll>
@@ -1140,11 +1177,18 @@ function TimetableScreen({ onBack }) {
 }
 
 function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
+  const cameraRef = useRef(null);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const [micPermission, requestMicPermission] = useMicrophonePermissions();
   const [lessons, setLessons] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [formOpen, setFormOpen] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState("back");
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [video, setVideo] = useState(null);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
@@ -1177,9 +1221,62 @@ function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
   }
   useEffect(() => { loadLessons(); }, []);
 
+  useEffect(() => {
+    if (!recording) return undefined;
+    const timer = setInterval(() => setRecordSeconds((sec) => sec + 1), 1000);
+    return () => clearInterval(timer);
+  }, [recording]);
+
   async function chooseVideo() {
     const result = await DocumentPicker.getDocumentAsync({ type: "video/*", copyToCacheDirectory: true });
     if (!result.canceled) setVideo(result.assets[0]);
+  }
+
+  async function openCameraRecorder() {
+    setError("");
+    const camResult = cameraPermission?.granted ? cameraPermission : await requestCameraPermission();
+    if (!camResult.granted) {
+      setError("Camera permission is needed to record a lesson video.");
+      return;
+    }
+    const micResult = micPermission?.granted ? micPermission : await requestMicPermission();
+    if (!micResult.granted) {
+      setError("Microphone permission is needed to record audio with your lesson video.");
+      return;
+    }
+    setRecordSeconds(0);
+    setCameraOpen(true);
+  }
+
+  async function startVideoRecording() {
+    if (!cameraRef.current || recording) return;
+    setError("");
+    setRecordSeconds(0);
+    setRecording(true);
+    try {
+      const recorded = await cameraRef.current.recordAsync({
+        maxDuration: 1800,
+        maxFileSize: 450 * 1024 * 1024,
+      });
+      if (recorded?.uri) {
+        setVideo({
+          uri: recorded.uri,
+          name: `lesson-${Date.now()}.mp4`,
+          mimeType: "video/mp4",
+        });
+        setCameraOpen(false);
+      }
+    } catch (recordError) {
+      setError(recordError.message);
+    } finally {
+      setRecording(false);
+    }
+  }
+
+  function stopVideoRecording() {
+    if (cameraRef.current && recording) {
+      cameraRef.current.stopRecording();
+    }
   }
 
   async function downloadLesson(lesson) {
@@ -1205,8 +1302,8 @@ function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
   }
 
   async function upload() {
-    if (!values.title.trim() || !values.grade.trim() || !values.subject.trim() || !video) {
-      setError("Lesson title, grade, subject, and video are required.");
+    if (!values.title.trim() || !values.grade.trim() || !values.section.trim() || !values.subject.trim() || !video) {
+      setError("Lesson title, grade, section, subject, and video are required.");
       return;
     }
     setSaving(true);
@@ -1217,6 +1314,7 @@ function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
     try {
       await apiRequest("/api/lms/recorded-lessons", { method: "POST", body: formData });
       setFormOpen(false);
+      setCameraOpen(false);
       setVideo(null);
       setValues({
         title: "",
@@ -1248,24 +1346,57 @@ function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
     ]);
   }
 
+  const formattedTime = `${String(Math.floor(recordSeconds / 60)).padStart(2, "0")}:${String(recordSeconds % 60).padStart(2, "0")}`;
+
   return (
     <PageScroll>
       <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  LMS</Text></Pressable>
       <Text style={styles.eyebrow}>LMS · VIDEO LIBRARY</Text>
       <Text style={styles.pageTitle}>{mode === "student" ? "Class videos" : page.label}</Text>
-      <Text style={styles.bodyText}>{mode === "student" ? "Watch lessons and save a copy to your device." : "Upload class recordings and organize them by grade and subject (up to 500 MB)."}</Text>
+      <Text style={styles.bodyText}>{mode === "student" ? "Watch lessons and save a copy to your device." : "Record a lesson directly with your phone camera or upload an existing video (up to 500 MB)."}</Text>
       {!!error && <ErrorCard error={error} onRetry={loadLessons} />}
       {mode === "student" ? (
         <View style={styles.fieldRow}>
           <FieldInput style={styles.fieldRowItem} label="From (YYYY-MM-DD)" value={fromDate} onChangeText={setFromDate} />
           <FieldInput style={styles.fieldRowItem} label="To (YYYY-MM-DD)" value={toDate} onChangeText={setToDate} />
         </View>
-      ) : <PrimaryButton label={formOpen ? "Close upload form" : "Upload a video"} onPress={() => setFormOpen(!formOpen)} />}
-      {formOpen && canUpload && <View style={styles.panel}>
-        {page.fields.map((field) => <FormField key={field.name} field={field} value={values[field.name] || ""} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}
-        <SecondaryButton label={video?.name || "Choose video"} onPress={chooseVideo} />
-        <PrimaryButton label={saving ? "Uploading…" : "Upload recording"} disabled={saving} onPress={upload} />
-      </View>}
+      ) : <PrimaryButton label={formOpen ? "Close upload form" : "Record or upload video"} onPress={() => { setFormOpen(!formOpen); setCameraOpen(false); }} />}
+      {formOpen && canUpload && (
+        <View style={styles.panel}>
+          {cameraOpen ? (
+            <View style={styles.cameraPanel}>
+              <CameraView ref={cameraRef} style={styles.profileCamera} facing={cameraFacing} mode="video" />
+              <Text style={styles.cardDetail}>
+                {recording ? `Recording… ${formattedTime} — tap Stop when done.` : "Point your camera and tap Start recording."}
+              </Text>
+              <View style={styles.buttonRow}>
+                {recording ? (
+                  <PrimaryButton label={`Stop recording (${formattedTime})`} onPress={stopVideoRecording} />
+                ) : (
+                  <>
+                    <PrimaryButton label="Start recording" onPress={startVideoRecording} />
+                    <SecondaryButton
+                      label={cameraFacing === "back" ? "Switch to front camera" : "Switch to back camera"}
+                      onPress={() => setCameraFacing((facing) => (facing === "back" ? "front" : "back"))}
+                    />
+                  </>
+                )}
+              </View>
+              {!recording && <SecondaryButton label="Cancel camera" onPress={() => setCameraOpen(false)} />}
+            </View>
+          ) : (
+            <>
+              {page.fields.map((field) => <FormField key={field.name} field={field} value={values[field.name] || ""} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}
+              <View style={styles.buttonRow}>
+                <SecondaryButton label="Record with phone camera" onPress={openCameraRecorder} />
+                <SecondaryButton label={video?.name ? `Selected: ${video.name}` : "Choose video file"} onPress={chooseVideo} />
+              </View>
+              {video && <Text style={styles.successText}>Video ready: {video.name}</Text>}
+              <PrimaryButton label={saving ? "Uploading…" : "Upload recording"} disabled={saving} onPress={upload} />
+            </>
+          )}
+        </View>
+      )}
       <Text style={styles.sectionTitle}>Recordings</Text>
       {loading ? <Text style={styles.bodyText}>Loading lessons…</Text> : visibleLessons.length === 0 ? <EmptyCard message="No videos found for these dates." /> : visibleLessons.map((lesson) => <LessonCard key={lesson.id} lesson={lesson} canDelete={mode === "admin"} canDownload={mode === "student"} onDelete={deleteLesson} onDownload={downloadLesson} />)}
     </PageScroll>

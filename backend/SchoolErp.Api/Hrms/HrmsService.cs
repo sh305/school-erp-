@@ -10,7 +10,8 @@ public sealed record HrmsResult<T>(T? Value, int StatusCode, string? Message = n
 
 public interface IHrmsService
 {
-    Task<GeofenceResponse?> GetGeofenceAsync(CancellationToken cancellationToken);
+    Task<GeofenceResponse?> GetGeofenceAsync(CancellationToken cancellationToken, string? branchCode = null);
+    Task<IReadOnlyList<GeofenceResponse>> GetGeofencesAsync(CancellationToken cancellationToken);
     Task<GeofenceResponse> SaveGeofenceAsync(GeofenceRequest request, CancellationToken cancellationToken);
     Task<AttendancePolicyResponse> GetPolicyAsync(CancellationToken cancellationToken);
     Task<AttendancePolicyResponse?> SavePolicyAsync(AttendancePolicyRequest request, CancellationToken cancellationToken);
@@ -42,12 +43,14 @@ public interface IHrmsService
         double latitude,
         double longitude,
         IFormFile photo,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? branchCode = null);
     Task<HrmsResult<AttendanceResponse>> CheckOutAsync(
         string accountId,
         double latitude,
         double longitude,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? branchCode = null);
     Task<IReadOnlyList<AttendanceResponse>> GetAttendanceAsync(
         string? accountId,
         string? fromDate,
@@ -106,16 +109,41 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
     private readonly GridFSBucket _documents = new(database, new GridFSBucketOptions { BucketName = "teacherDocuments" });
     private readonly GridFSBucket _attendancePhotos = new(database, new GridFSBucketOptions { BucketName = "attendancePhotos" });
 
-    public async Task<GeofenceResponse?> GetGeofenceAsync(CancellationToken cancellationToken)
+    private static (string FenceId, string BranchCode) NormalizeFenceKey(string? branchCode)
     {
-        var geofence = await _geofences.Find(item => item.Id == "school").FirstOrDefaultAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(branchCode))
+        {
+            return ("school", "school");
+        }
+        var normalized = branchCode.Trim().ToUpperInvariant();
+        return normalized is "ALL" or "SCHOOL"
+            ? ("school", "school")
+            : ($"branch:{normalized}", normalized);
+    }
+
+    public async Task<GeofenceResponse?> GetGeofenceAsync(CancellationToken cancellationToken, string? branchCode = null)
+    {
+        var (fenceId, _) = NormalizeFenceKey(branchCode);
+        var geofence = await _geofences.Find(item => item.Id == fenceId).FirstOrDefaultAsync(cancellationToken);
         return geofence is null ? null : ToResponse(geofence);
+    }
+
+    public async Task<IReadOnlyList<GeofenceResponse>> GetGeofencesAsync(CancellationToken cancellationToken)
+    {
+        var geofences = await _geofences.Find(FilterDefinition<SchoolGeofence>.Empty)
+            .SortBy(item => item.BranchCode)
+            .Limit(200)
+            .ToListAsync(cancellationToken);
+        return geofences.Select(ToResponse).ToArray();
     }
 
     public async Task<GeofenceResponse> SaveGeofenceAsync(GeofenceRequest request, CancellationToken cancellationToken)
     {
+        var (fenceId, normalizedBranch) = NormalizeFenceKey(request.BranchCode);
         var geofence = new SchoolGeofence
         {
+            Id = fenceId,
+            BranchCode = normalizedBranch,
             Latitude = request.Latitude,
             Longitude = request.Longitude,
             RadiusMeters = request.RadiusMeters,
@@ -123,7 +151,7 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             UpdatedAtUtc = DateTime.UtcNow
         };
         await _geofences.ReplaceOneAsync(
-            item => item.Id == "school",
+            item => item.Id == fenceId,
             geofence,
             new ReplaceOptions { IsUpsert = true },
             cancellationToken);
@@ -307,7 +335,8 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
         double latitude,
         double longitude,
         IFormFile photo,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? branchCode = null)
     {
         if (!IsValidCoordinates(latitude, longitude) || !IsAllowedFile(photo, true))
         {
@@ -321,12 +350,15 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status403Forbidden,
                 "Principal approval is required before attendance can be marked.");
         }
-        var fence = await _geofences.Find(item => item.Id == "school" && item.Enabled)
+        var (fenceId, normalizedBranch) = NormalizeFenceKey(branchCode);
+        var fence = await _geofences.Find(item => item.Id == fenceId && item.Enabled)
             .FirstOrDefaultAsync(cancellationToken);
         if (fence is null)
         {
-            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict,
-                "The principal has not saved an active school geofence.");
+            var missingMessage = normalizedBranch == "school"
+                ? "The principal has not saved an active school geofence."
+                : $"The principal has not saved an active geofence for branch '{normalizedBranch}'.";
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict, missingMessage);
         }
         var distance = DistanceMeters(latitude, longitude, fence.Latitude, fence.Longitude);
         if (distance > fence.RadiusMeters)
@@ -352,7 +384,8 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             CheckInAtUtc = localNow.UtcDateTime,
             LateMinutes = lateMinutes,
             CheckInDistanceMeters = (int)Math.Round(distance),
-            CheckInPhotoFileId = photoId
+            CheckInPhotoFileId = photoId,
+            BranchCode = normalizedBranch
         };
         try
         {
@@ -371,7 +404,8 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
         string accountId,
         double latitude,
         double longitude,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? branchCode = null)
     {
         if (!IsValidCoordinates(latitude, longitude))
         {
@@ -383,11 +417,15 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status403Forbidden,
                 "Principal approval is required before attendance can be marked.");
         }
-        var fence = await _geofences.Find(item => item.Id == "school" && item.Enabled)
+        var (fenceId, normalizedBranch) = NormalizeFenceKey(branchCode);
+        var fence = await _geofences.Find(item => item.Id == fenceId && item.Enabled)
             .FirstOrDefaultAsync(cancellationToken);
         if (fence is null)
         {
-            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict, "The school geofence is not active.");
+            var missingMessage = normalizedBranch == "school"
+                ? "The school geofence is not active."
+                : $"The geofence for branch '{normalizedBranch}' is not active.";
+            return new HrmsResult<AttendanceResponse>(null, StatusCodes.Status409Conflict, missingMessage);
         }
         var distance = DistanceMeters(latitude, longitude, fence.Latitude, fence.Longitude);
         if (distance > fence.RadiusMeters)
@@ -759,7 +797,8 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
 
     private static GeofenceResponse ToResponse(SchoolGeofence geofence) =>
         new(geofence.Latitude, geofence.Longitude, geofence.RadiusMeters, geofence.Enabled,
-            new DateTimeOffset(geofence.UpdatedAtUtc, TimeSpan.Zero));
+            new DateTimeOffset(geofence.UpdatedAtUtc, TimeSpan.Zero),
+            string.IsNullOrWhiteSpace(geofence.BranchCode) ? "school" : geofence.BranchCode);
 
     private static TeacherProfileResponse ToResponse(TeacherProfile profile) =>
         new(profile.AccountId, profile.Name, profile.FatherName, profile.MotherName, profile.Email, profile.Address,
@@ -770,7 +809,8 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
         new(record.Id!, record.AccountId, record.TeacherName, record.Date,
             new DateTimeOffset(record.CheckInAtUtc, TimeSpan.Zero),
             record.CheckOutAtUtc is null ? null : new DateTimeOffset(record.CheckOutAtUtc.Value, TimeSpan.Zero),
-            record.LateMinutes, record.CheckInDistanceMeters, record.CheckOutDistanceMeters, record.CheckInPhotoFileId);
+            record.LateMinutes, record.CheckInDistanceMeters, record.CheckOutDistanceMeters, record.CheckInPhotoFileId,
+            record.BranchCode);
 
     private static LeaveResponse ToResponse(TeacherLeave record) =>
         new(record.Id!, record.AccountId, record.TeacherName, record.LeaveType,

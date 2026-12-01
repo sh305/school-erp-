@@ -2,7 +2,11 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 
 /// <summary>School geofence coordinates and radius.</summary>
-public sealed record GeofenceRequest(double Latitude, double Longitude, double RadiusMeters);
+public sealed record GeofenceRequest(
+    double Latitude,
+    double Longitude,
+    double RadiusMeters,
+    string? BranchCode = null);
 
 /// <summary>Saved school geofence details.</summary>
 public sealed record GeofenceResponse(
@@ -10,7 +14,8 @@ public sealed record GeofenceResponse(
     double Longitude,
     double RadiusMeters,
     bool Enabled,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string BranchCode = "school");
 
 /// <summary>Attendance start time and permitted late-arrival grace period.</summary>
 public sealed record AttendancePolicyRequest(string SchoolStartTime, int GraceMinutes);
@@ -49,7 +54,8 @@ public sealed record AttendanceResponse(
     int LateMinutes,
     int CheckInDistanceMeters,
     int? CheckOutDistanceMeters,
-    string? CheckInPhotoFileId);
+    string? CheckInPhotoFileId,
+    string? BranchCode = null);
 
 /// <summary>Teacher leave application.</summary>
 public sealed record CreateLeaveRequest(
@@ -112,6 +118,7 @@ public sealed class SchoolGeofence
     [BsonId]
     public string Id { get; set; } = "school";
 
+    public string BranchCode { get; set; } = "school";
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public double RadiusMeters { get; set; }
@@ -162,6 +169,7 @@ public sealed class TeacherAttendance
     public int CheckInDistanceMeters { get; set; }
     public int? CheckOutDistanceMeters { get; set; }
     public string? CheckInPhotoFileId { get; set; }
+    public string? BranchCode { get; set; }
 }
 
 public sealed class TeacherLeave

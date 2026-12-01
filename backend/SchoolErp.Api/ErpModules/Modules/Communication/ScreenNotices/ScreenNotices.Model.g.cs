@@ -7,13 +7,13 @@ using System.Text.Json.Serialization;
 public sealed class ScreenNoticesModel : ErpScreenModel
 {
     [JsonPropertyName("title")]
-    [Display(Name = "Title")]
+    [Display(Name = "Notice title")]
     [StringLength(2000)]
     [Required]
     public string? Title { get; init; }
 
     [JsonPropertyName("audience")]
-    [Display(Name = "Audience")]
+    [Display(Name = "Send to")]
     [StringLength(2000)]
     public string? Audience { get; init; }
 
@@ -22,7 +22,7 @@ public sealed class ScreenNoticesModel : ErpScreenModel
     public DateTimeOffset? PublishDate { get; init; }
 
     [JsonPropertyName("expiryDate")]
-    [Display(Name = "Expiry date")]
+    [Display(Name = "Valid until")]
     public DateTimeOffset? ExpiryDate { get; init; }
 
     [JsonPropertyName("status")]

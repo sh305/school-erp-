@@ -7,17 +7,35 @@ public static class HrmsEndpoints
     /// <summary>Maps authenticated HRMS, attendance, leave, and student-support endpoints.</summary>
     public static IEndpointRouteBuilder MapHrmsEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/api/hrms/geofence", async (IHrmsService hrms, CancellationToken cancellationToken) =>
+        endpoints.MapGet("/api/hrms/geofence", async (
+            string? branch,
+            HttpContext httpContext,
+            ClaimsPrincipal user,
+            IHrmsService hrms,
+            CancellationToken cancellationToken) =>
         {
-            var value = await hrms.GetGeofenceAsync(cancellationToken);
+            var requestedBranch = branch ?? httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(requestedBranch) && !IsAdministrator(user))
+            {
+                requestedBranch = user.FindFirstValue("branchCode");
+            }
+            var value = await hrms.GetGeofenceAsync(cancellationToken, requestedBranch);
             return value is null ? Results.NotFound() : Results.Ok(value);
         })
             .WithName("GetSchoolGeofence")
-            .WithSummary("Get the current school attendance boundary.")
+            .WithSummary("Get the current school or branch attendance boundary.")
             .Produces<GeofenceResponse>()
             .Produces(StatusCodes.Status404NotFound);
 
+        endpoints.MapGet("/api/hrms/geofences", async (IHrmsService hrms, CancellationToken cancellationToken) =>
+                Results.Ok(await hrms.GetGeofencesAsync(cancellationToken)))
+            .WithName("ListSchoolGeofences")
+            .WithSummary("List all configured school and branch geofences.")
+            .Produces<IReadOnlyList<GeofenceResponse>>()
+            .RequireAuthorization("SchoolAdministrators");
+
         endpoints.MapPut("/api/hrms/geofence", async (
+            HttpContext httpContext,
             GeofenceRequest request,
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
@@ -29,10 +47,11 @@ public static class HrmsEndpoints
                 return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Invalid school boundary",
                     detail: "Use valid coordinates and a radius from 30 to 3,000 metres.");
             }
-            return Results.Ok(await hrms.SaveGeofenceAsync(request, cancellationToken));
+            var branchCode = request.BranchCode ?? httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
+            return Results.Ok(await hrms.SaveGeofenceAsync(request with { BranchCode = branchCode }, cancellationToken));
         })
             .WithName("SaveSchoolGeofence")
-            .WithSummary("Set the school geofence used by server-side attendance checks.")
+            .WithSummary("Set the school or branch geofence used by server-side attendance checks.")
             .Produces<GeofenceResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .RequireAuthorization("SchoolAdministrators");
@@ -191,7 +210,8 @@ public static class HrmsEndpoints
                 return Results.Forbid();
             }
             var result = await hrms.CheckInAsync(
-                AccountId(user), DisplayName(user), latitude, longitude, photo, cancellationToken);
+                AccountId(user), DisplayName(user), latitude, longitude, photo, cancellationToken,
+                user.FindFirstValue("branchCode"));
             return ToResult(result, "/api/hrms/attendance");
         })
             .DisableAntiforgery()
@@ -212,7 +232,9 @@ public static class HrmsEndpoints
             {
                 return Results.Forbid();
             }
-            var result = await hrms.CheckOutAsync(AccountId(user), request.Latitude, request.Longitude, cancellationToken);
+            var result = await hrms.CheckOutAsync(
+                AccountId(user), request.Latitude, request.Longitude, cancellationToken,
+                user.FindFirstValue("branchCode"));
             return ToResult(result, "/api/hrms/attendance");
         })
             .WithName("TeacherCheckOut")

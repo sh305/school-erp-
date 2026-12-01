@@ -3,28 +3,27 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Library reports & summaries screen.</summary>
+/// <summary>Typed fields for the Issued & overdue list screen.</summary>
 public sealed class ScreenLibraryReportsModel : ErpScreenModel
 {
-    [JsonPropertyName("reportName")]
-    [Display(Name = "Report name")]
+    [JsonPropertyName("bookTitle")]
+    [Display(Name = "Book title")]
     [StringLength(2000)]
     [Required]
-    public string? ReportName { get; init; }
+    public string? BookTitle { get; init; }
 
-    [JsonPropertyName("category")]
-    [Display(Name = "Category")]
+    [JsonPropertyName("borrower")]
+    [Display(Name = "Member name")]
     [StringLength(2000)]
-    public string? Category { get; init; }
+    public string? Borrower { get; init; }
 
-    [JsonPropertyName("period")]
-    [Display(Name = "Period")]
-    [StringLength(2000)]
-    public string? Period { get; init; }
+    [JsonPropertyName("dueDate")]
+    [Display(Name = "Due date")]
+    public DateTimeOffset? DueDate { get; init; }
 
-    [JsonPropertyName("generatedOn")]
-    [Display(Name = "Generated on")]
-    public DateTimeOffset? GeneratedOn { get; init; }
+    [JsonPropertyName("fineAmount")]
+    [Display(Name = "Fine amount")]
+    public decimal? FineAmount { get; init; }
 
     [JsonPropertyName("status")]
     [Display(Name = "Status")]

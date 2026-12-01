@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 public sealed class ScreenClassesSectionsModel : ErpScreenModel
 {
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
     [Required]
     public string? Grade { get; init; }
@@ -24,7 +24,7 @@ public sealed class ScreenClassesSectionsModel : ErpScreenModel
     public string? ClassTeacher { get; init; }
 
     [JsonPropertyName("room")]
-    [Display(Name = "Room")]
+    [Display(Name = "Room no.")]
     [StringLength(2000)]
     public string? Room { get; init; }
 

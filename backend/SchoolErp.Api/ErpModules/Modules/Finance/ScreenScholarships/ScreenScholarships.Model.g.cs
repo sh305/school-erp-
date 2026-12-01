@@ -13,12 +13,12 @@ public sealed class ScreenScholarshipsModel : ErpScreenModel
     public string? StudentName { get; init; }
 
     [JsonPropertyName("program")]
-    [Display(Name = "Scholarship / concession")]
+    [Display(Name = "Concession / scholarship")]
     [StringLength(2000)]
     public string? Program { get; init; }
 
     [JsonPropertyName("amount")]
-    [Display(Name = "Amount")]
+    [Display(Name = "Discount amount")]
     public decimal? Amount { get; init; }
 
     [JsonPropertyName("academicYear")]

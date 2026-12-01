@@ -3,22 +3,24 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Fee structures screen.</summary>
+/// <summary>Typed fields for the Fee plans screen.</summary>
 public sealed class ScreenFeeStructuresModel : ErpScreenModel
 {
     [JsonPropertyName("name")]
-    [Display(Name = "Fee plan")]
+    [Display(Name = "Fee plan name")]
     [StringLength(2000)]
     [Required]
     public string? Name { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
+    [Required]
     public string? Grade { get; init; }
 
     [JsonPropertyName("amount")]
     [Display(Name = "Amount")]
+    [Required]
     public decimal? Amount { get; init; }
 
     [JsonPropertyName("dueDate")]
@@ -29,5 +31,10 @@ public sealed class ScreenFeeStructuresModel : ErpScreenModel
     [Display(Name = "Academic year")]
     [StringLength(2000)]
     public string? AcademicYear { get; init; }
+
+    [JsonPropertyName("branch")]
+    [Display(Name = "Branch / campus")]
+    [StringLength(2000)]
+    public string? Branch { get; init; }
 
 }

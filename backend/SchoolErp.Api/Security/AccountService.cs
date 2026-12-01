@@ -104,7 +104,8 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
             Role = request.Role,
             PasswordHash = HashPassword(request.Password),
             Grade = NormalizeOptional(request.Grade),
-            Section = NormalizeOptional(request.Section)
+            Section = NormalizeOptional(request.Section),
+            BranchCode = NormalizeBranch(request.BranchCode)
         };
         try
         {
@@ -150,8 +151,15 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
     private static string? NormalizeOptional(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
+    private static string? NormalizeBranch(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim().ToUpperInvariant();
+        return trimmed is "ALL" or "SCHOOL" ? null : trimmed;
+    }
+
     private static AccountResponse ToResponse(AuthAccount account) =>
-        new(account.Id!, account.Username, account.DisplayName, account.Role, account.Grade, account.Section);
+        new(account.Id!, account.Username, account.DisplayName, account.Role, account.Grade, account.Section, account.BranchCode);
 
     private static string HashPassword(string password)
     {

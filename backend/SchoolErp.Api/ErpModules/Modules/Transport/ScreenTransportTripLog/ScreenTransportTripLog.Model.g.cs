@@ -18,14 +18,9 @@ public sealed class ScreenTransportTripLogModel : ErpScreenModel
     public string? RouteName { get; init; }
 
     [JsonPropertyName("vehicleNumber")]
-    [Display(Name = "Vehicle number")]
+    [Display(Name = "Vehicle no.")]
     [StringLength(2000)]
     public string? VehicleNumber { get; init; }
-
-    [JsonPropertyName("driver")]
-    [Display(Name = "Driver")]
-    [StringLength(2000)]
-    public string? Driver { get; init; }
 
     [JsonPropertyName("departureTime")]
     [Display(Name = "Departure time")]

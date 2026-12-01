@@ -19,11 +19,16 @@ public sealed class ScreenSalaryStructuresModel : ErpScreenModel
 
     [JsonPropertyName("basicSalary")]
     [Display(Name = "Basic salary")]
+    [Required]
     public decimal? BasicSalary { get; init; }
 
-    [JsonPropertyName("effectiveFrom")]
-    [Display(Name = "Effective from")]
-    public DateTimeOffset? EffectiveFrom { get; init; }
+    [JsonPropertyName("allowance")]
+    [Display(Name = "Allowances")]
+    public decimal? Allowance { get; init; }
+
+    [JsonPropertyName("deduction")]
+    [Display(Name = "Deductions")]
+    public decimal? Deduction { get; init; }
 
     [JsonPropertyName("status")]
     [Display(Name = "Status")]

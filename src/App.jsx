@@ -1,6 +1,8 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Autocomplete from "@mui/material/Autocomplete";
 import TextField from "@mui/material/TextField";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 import {
   ArrowDown,
   ArrowDownRight,
@@ -8,8 +10,10 @@ import {
   ArrowUpRight,
   Bell,
   BookOpen,
+  Building2,
   Bus,
   CalendarDays,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -26,6 +30,7 @@ import {
   LayoutDashboard,
   Library,
   LogOut,
+  MapPin,
   Menu,
   MessageSquareText,
   MoreHorizontal,
@@ -36,6 +41,7 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Users,
@@ -46,11 +52,24 @@ import { erpModuleByLabel, erpModuleCards, getErpNavigation, getRbacModuleMenus 
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const ERP_TOKEN_KEY = "school-erp-access-token";
+const ERP_BRANCH_KEY = "school-erp-active-branch";
+
+function getActiveBranchCode() {
+  return window.sessionStorage.getItem(ERP_BRANCH_KEY) || "ALL";
+}
+
+function setActiveBranchCode(code) {
+  window.sessionStorage.setItem(ERP_BRANCH_KEY, code || "ALL");
+}
 
 async function apiFetch(path, options = {}) {
   const headers = new Headers(options.headers || {});
   const token = window.sessionStorage.getItem(ERP_TOKEN_KEY);
   if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+  const activeBranch = getActiveBranchCode();
+  if (activeBranch && activeBranch !== "ALL" && !headers.has("X-Branch-Code")) {
+    headers.set("X-Branch-Code", activeBranch);
+  }
   return fetch(`${API_BASE_URL}${path}`, { ...options, headers });
 }
 
@@ -229,11 +248,15 @@ const events = [
   { day: "29", month: "NOV", title: "Founder's Day celebration", detail: "School auditorium · 4:00 PM" },
 ];
 
-function Brand({ inverse = false }) {
+function Brand({ inverse = false, schoolName = "" }) {
+  const cleanName = schoolName?.trim();
   return (
     <div className={`brand ${inverse ? "brand-inverse" : ""}`}>
       <span className="brand-mark"><span /><span /><span /><span /></span>
-      <span className="brand-copy"><strong>GREENFIELD</strong><small>ACADEMY</small></span>
+      <span className="brand-copy">
+        <strong>{cleanName ? cleanName.toUpperCase() : "GREENFIELD"}</strong>
+        <small>{cleanName ? "SCHOOL ERP" : "ACADEMY"}</small>
+      </span>
     </div>
   );
 }
@@ -279,12 +302,50 @@ function SidebarMenuItem({ item, active, expandedMenus, setExpandedMenus, onSele
   );
 }
 
+function buildDynamicOptions(erpContext) {
+  if (!erpContext) return {};
+  const branchLabels = (erpContext.branches || []).map((branch) =>
+    branch.code ? `${branch.code} (${branch.name})` : branch.name,
+  );
+  const options = {};
+  if (branchLabels.length) {
+    options.branch = branchLabels;
+    options.defaultBranch = branchLabels;
+    options.allowedBranches = branchLabels;
+    options.applicableBranch = ["All branches", ...branchLabels];
+  }
+  if (erpContext.classes?.length) options.grade = erpContext.classes;
+  if (erpContext.subjects?.length) options.subject = erpContext.subjects;
+  if (erpContext.teachers?.length) {
+    options.teacher = erpContext.teachers;
+    options.classTeacher = erpContext.teachers;
+    options.employeeName = erpContext.teachers;
+    options.manager = erpContext.teachers;
+  }
+  if (erpContext.activeSession) {
+    options.academicYear = Array.from(new Set([erpContext.activeSession, "2024-25", "2025-26", "2026-27"]));
+  }
+  return options;
+}
+
 function App() {
   const [view, setView] = useState("public");
   const [role, setRole] = useState("Admin");
   const [erpAuthenticated, setErpAuthenticated] = useState(false);
   const [account, setAccount] = useState(null);
   const [showAdmission, setShowAdmission] = useState(false);
+  const [activeBranch, setActiveBranch] = useState(() => getActiveBranchCode());
+  const [erpContext, setErpContext] = useState(null);
+  const [initialScreenLabel, setInitialScreenLabel] = useState("");
+
+  async function refreshErpContext() {
+    try {
+      const data = await readApiResponse(await apiFetch("/api/erp/context"));
+      setErpContext(data);
+    } catch {
+      // Context is optional; fallback labels remain active if unreachable.
+    }
+  }
 
   useEffect(() => {
     const token = window.sessionStorage.getItem(ERP_TOKEN_KEY);
@@ -301,6 +362,20 @@ function App() {
         setErpAuthenticated(false);
       });
   }, []);
+
+  useEffect(() => {
+    if (erpAuthenticated) {
+      refreshErpContext();
+    } else {
+      setErpContext(null);
+    }
+  }, [erpAuthenticated]);
+
+  function changeBranch(branchCode) {
+    const next = branchCode || "ALL";
+    setActiveBranchCode(next);
+    setActiveBranch(next);
+  }
 
   function openPortal(nextRole) {
     setRole(nextRole);
@@ -328,11 +403,14 @@ function App() {
   }
 
   return view === "public" ? (
-    <PublicSite
-      onDashboard={() => openPortal("Admin")}
-      onApply={() => setShowAdmission(true)}
-      onRole={openPortal}
-    />
+    <>
+      <PublicSite
+        onDashboard={() => openPortal("Admin")}
+        onApply={() => setShowAdmission(true)}
+        onRole={openPortal}
+      />
+      {showAdmission && <AdmissionModal onClose={() => setShowAdmission(false)} />}
+    </>
   ) : view === "erp-login" ? (
     <ErpLoginPage
       expectedRole="Administrator"
@@ -350,21 +428,40 @@ function App() {
     />
   ) : view === "erp-modules" && erpAuthenticated ? (
     <ModuleLauncher
-      onSelect={(moduleId) => setView(`erp:${moduleId}`)}
+      account={account}
+      erpContext={erpContext}
+      activeBranch={activeBranch}
+      onChangeBranch={changeBranch}
+      onSelect={(moduleId, screenLabel = "") => {
+        setInitialScreenLabel(screenLabel);
+        setView(`erp:${moduleId}`);
+      }}
       onLogout={logout}
     />
   ) : view.startsWith("erp:") && erpAuthenticated ? (
     <ErpWorkspace
       moduleId={view.slice(4)}
-      onSelectModule={() => setView("erp-modules")}
+      initialScreenLabel={initialScreenLabel}
+      account={account}
+      erpContext={erpContext}
+      activeBranch={activeBranch}
+      onChangeBranch={changeBranch}
+      onContextChanged={refreshErpContext}
+      onSelectModule={() => {
+        setInitialScreenLabel("");
+        setView("erp-modules");
+      }}
       onLogout={logout}
     />
   ) : (
-    <PublicSite
-      onDashboard={() => openPortal("Admin")}
-      onApply={() => setShowAdmission(true)}
-      onRole={openPortal}
-    />
+    <>
+      <PublicSite
+        onDashboard={() => openPortal("Admin")}
+        onApply={() => setShowAdmission(true)}
+        onRole={openPortal}
+      />
+      {showAdmission && <AdmissionModal onClose={() => setShowAdmission(false)} />}
+    </>
   );
 }
 
@@ -441,16 +538,69 @@ function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
   );
 }
 
-function ModuleLauncher({ onSelect, onLogout }) {
+function ModuleLauncher({ account, erpContext, activeBranch, onChangeBranch, onSelect, onLogout }) {
+  const [showAddons, setShowAddons] = useState(true);
+  const schoolName = erpContext?.school?.name || "Greenfield Academy";
+  const branches = erpContext?.branches || [];
+  const checklist = erpContext?.checklist || {};
+  const steps = [
+    { done: checklist.hasProfile && checklist.hasBranch, label: "1. School profile & branches", moduleId: "setup", screen: "Branches / campuses" },
+    { done: checklist.hasSession && checklist.hasClasses, label: "2. Academic year & classes", moduleId: "setup", screen: "Classes & sections" },
+    { done: checklist.hasStaff, label: "3. Add teachers & staff", moduleId: "hrms", screen: "Staff & teachers" },
+    { done: checklist.hasStudents, label: "4. Enroll students", moduleId: "admissions", screen: "Student directory" },
+  ];
+  const completedSteps = steps.filter((step) => step.done).length;
+  const visibleCards = showAddons ? erpModuleCards : erpModuleCards.filter((card) => !card.optional);
+
   return (
     <main className="erp-gateway module-launcher">
-      <header className="gateway-header"><Brand /><button className="gateway-logout" onClick={onLogout}><LogOut size={15} /> Sign out</button></header>
+      <header className="gateway-header">
+        <Brand schoolName={erpContext?.school?.name} />
+        <div className="launcher-header-actions">
+          <label className="branch-switcher-pill" aria-label="Active branch">
+            <Building2 size={14} />
+            <select value={activeBranch} onChange={(event) => onChangeBranch(event.target.value)}>
+              <option value="ALL">All branches ({branches.length || 1})</option>
+              {branches.map((branch) => (
+                <option key={branch.code || branch.name} value={branch.code || branch.name}>
+                  {branch.code ? `${branch.code} · ${branch.name}` : branch.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className="gateway-logout" onClick={onLogout}><LogOut size={15} /> Sign out</button>
+        </div>
+      </header>
       <section className="module-launcher-content">
-        <p className="eyebrow">GREENFIELD ERP · ADMIN WORKSPACE</p>
+        <p className="eyebrow">{schoolName.toUpperCase()} · {erpContext?.activeSession || "2025-26"}</p>
         <h1>Choose a module to get started.</h1>
-        <p className="welcome-subtitle">Your school operations, connected in one workspace.</p>
+        <p className="welcome-subtitle">Simple, step-by-step modules designed for single or multi-branch schools.</p>
+        <div className="quick-start-card">
+          <div className="quick-start-head">
+            <div>
+              <strong>Quick start guide ({completedSteps}/{steps.length} ready)</strong>
+              <small>Follow these 4 steps once to set up any new school or branch.</small>
+            </div>
+            <button type="button" className="filter-button" onClick={() => setShowAddons((current) => !current)}>
+              {showAddons ? "Hide optional add-ons" : "Show optional add-ons (Transport, Library, Hostel)"}
+            </button>
+          </div>
+          <div className="quick-start-steps">
+            {steps.map((step) => (
+              <button
+                key={step.label}
+                type="button"
+                className={`quick-step-pill ${step.done ? "quick-step-done" : ""}`}
+                onClick={() => onSelect(step.moduleId, step.screen)}
+              >
+                <span className="quick-step-check">{step.done ? <Check size={13} /> : <ArrowRight size={13} />}</span>
+                <span>{step.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="module-card-grid">
-          {erpModuleCards.map((module, index) => {
+          {visibleCards.map((module, index) => {
             const Icon = menuIcons[module.icon] ?? BookOpen;
             return (
               <button
@@ -459,21 +609,24 @@ function ModuleLauncher({ onSelect, onLogout }) {
                 disabled={module.disabled}
                 onClick={() => onSelect(module.id)}
               >
-                <span className={`module-card-icon module-card-tone-${index}`}><Icon size={20} /></span>
-                <span className="module-card-copy"><strong>{module.label}</strong><small>{module.description}</small></span>
+                <span className={`module-card-icon module-card-tone-${index % 7}`}><Icon size={20} /></span>
+                <span className="module-card-copy">
+                  <strong>{module.label} {module.optional && <em className="module-optional-tag">Optional</em>}</strong>
+                  <small>{module.description}</small>
+                </span>
                 {module.disabled ? <span className="module-soon">Coming soon</span> : <ArrowUpRight size={17} className="module-card-arrow" />}
               </button>
             );
           })}
         </div>
-        <div className="launcher-note"><ShieldCheck size={16} /><span>Signed in as <strong>super_admin</strong>. Manage accounts and role access in User & Access Management.</span></div>
+        <div className="launcher-note"><ShieldCheck size={16} /><span>Signed in as <strong>{account?.username || "super_admin"}</strong>. Active view: <strong>{activeBranch === "ALL" ? "All branches" : activeBranch}</strong>.</span></div>
       </section>
-      <footer className="gateway-footer"><span>© 2024 Greenfield Academy</span><span>Choose an available module above</span></footer>
+      <footer className="gateway-footer"><span>© {new Date().getFullYear()} {schoolName}</span><span>Choose a module above</span></footer>
     </main>
   );
 }
 
-function ModuleOverview({ module, navigation, onNavigate }) {
+function ModuleOverview({ module, navigation, erpContext, activeBranch, onNavigate }) {
   const pages = [];
   function collect(items) {
     for (const entry of items) {
@@ -482,13 +635,20 @@ function ModuleOverview({ module, navigation, onNavigate }) {
     }
   }
   collect(navigation.flatMap((group) => group.items));
+  const schoolName = erpContext?.school?.name || "School ERP";
   return (
     <>
       <div className="welcome-row">
-        <div><p className="eyebrow">GREENFIELD ERP · {module.label.toUpperCase()}</p><h1>{module.label} workspace</h1><p className="welcome-subtitle">Select a task below or use the module menu to open a workspace.</p></div>
+        <div>
+          <p className="eyebrow">{schoolName.toUpperCase()} · {module.label.toUpperCase()}</p>
+          <h1>{module.label}</h1>
+          <p className="welcome-subtitle">
+            {activeBranch === "ALL" ? "Viewing all branches." : `Active branch: ${activeBranch}.`} Pick a screen below to add or view records.
+          </p>
+        </div>
       </div>
       <section className="module-shortcut-grid">
-        {pages.slice(0, module.id === "setup" ? 10 : 8).map((page) => {
+        {pages.map((page) => {
           const Icon = menuIcons[page.icon] ?? BookOpen;
           return <button className="module-shortcut-card" key={page.id} onClick={() => onNavigate(page.label)}><span><Icon size={17} /></span><strong>{page.label}</strong><ArrowUpRight size={15} /></button>;
         })}
@@ -497,17 +657,30 @@ function ModuleOverview({ module, navigation, onNavigate }) {
   );
 }
 
-function ErpWorkspace({ moduleId, onSelectModule, onLogout }) {
-  const [active, setActive] = useState("Dashboard");
+function ErpWorkspace({
+  moduleId,
+  initialScreenLabel,
+  account,
+  erpContext,
+  activeBranch,
+  onChangeBranch,
+  onContextChanged,
+  onSelectModule,
+  onLogout,
+}) {
+  const [active, setActive] = useState(initialScreenLabel || "Dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState({});
   const module = erpModuleCards.find((entry) => entry.id === moduleId);
   const navigation = getErpNavigation(moduleId);
+  const schoolName = erpContext?.school?.name || "Greenfield Academy";
+  const branches = erpContext?.branches || [];
+  const dynamicOptions = buildDynamicOptions(erpContext);
 
   useEffect(() => {
-    setActive("Dashboard");
+    setActive(initialScreenLabel || "Dashboard");
     setExpandedMenus({});
-  }, [moduleId]);
+  }, [moduleId, initialScreenLabel]);
 
   function selectNavigationItem(label) {
     setActive(label);
@@ -518,12 +691,12 @@ function ErpWorkspace({ moduleId, onSelectModule, onLogout }) {
     <div className="erp-layout">
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-top">
-          <Brand />
+          <Brand schoolName={erpContext?.school?.name} />
           <button className="icon-button mobile-menu-close" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={18} /></button>
         </div>
         <button className="school-switcher" onClick={onSelectModule}>
-          <span className="school-monogram">G</span>
-          <span className="switcher-copy"><strong>{module?.label ?? "Greenfield Academy"}</strong><small>Greenfield Academy · 2024–25</small></span>
+          <span className="school-monogram">{schoolName.slice(0, 1).toUpperCase()}</span>
+          <span className="switcher-copy"><strong>{module?.label ?? schoolName}</strong><small>{schoolName} · {erpContext?.activeSession || "2025-26"}</small></span>
           <ChevronDown size={15} />
         </button>
         <div className="nav-scroll">
@@ -551,8 +724,8 @@ function ErpWorkspace({ moduleId, onSelectModule, onLogout }) {
             <ArrowUpRight size={15} />
           </div>
           <button className="profile-button" onClick={onLogout}>
-            <span className="avatar avatar-admin">SA</span>
-            <span className="profile-copy"><strong>super_admin</strong><small>Administrator · Sign out</small></span>
+            <span className="avatar avatar-admin">{(account?.displayName || account?.username || "SA").slice(0, 2).toUpperCase()}</span>
+            <span className="profile-copy"><strong>{account?.username || "super_admin"}</strong><small>Administrator · Sign out</small></span>
             <LogOut size={16} />
           </button>
         </div>
@@ -562,6 +735,17 @@ function ErpWorkspace({ moduleId, onSelectModule, onLogout }) {
         <header className="topbar">
           <div className="breadcrumb"><button className="mobile-menu-open icon-button" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><span>{module?.label ?? "ERP"}</span><ChevronRight size={14} /><strong>{active === "Dashboard" ? "Overview" : active}</strong></div>
           <div className="top-actions">
+            <label className="branch-switcher-pill" aria-label="Switch branch">
+              <Building2 size={14} />
+              <select value={activeBranch} onChange={(event) => onChangeBranch(event.target.value)}>
+                <option value="ALL">All branches</option>
+                {branches.map((branch) => (
+                  <option key={branch.code || branch.name} value={branch.code || branch.name}>
+                    {branch.code ? `${branch.code} · ${branch.name}` : branch.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button className="public-switch" onClick={onSelectModule}><LayoutDashboard size={15} /> All modules</button>
             <span className="top-divider" />
             <button className="public-switch" onClick={onLogout}><LogOut size={15} /> Sign out</button>
@@ -569,11 +753,18 @@ function ErpWorkspace({ moduleId, onSelectModule, onLogout }) {
         </header>
         <div className="page-content">
           {active === "Dashboard" ? (
-            <ModuleOverview module={module} navigation={navigation} onNavigate={selectNavigationItem} />
+            <ModuleOverview module={module} navigation={navigation} erpContext={erpContext} activeBranch={activeBranch} onNavigate={selectNavigationItem} />
           ) : (
-            <ModulePage title={active} moduleId={moduleId} />
+            <ModulePage
+              title={active}
+              moduleId={moduleId}
+              erpContext={erpContext}
+              activeBranch={activeBranch}
+              dynamicOptions={dynamicOptions}
+              onContextChanged={onContextChanged}
+            />
           )}
-          <footer className="app-footer"><span>© 2024 Greenfield Academy</span><span>{module?.label} module <Sparkles size={13} /></span></footer>
+          <footer className="app-footer"><span>© {new Date().getFullYear()} {schoolName}</span><span>{module?.label} · {activeBranch === "ALL" ? "All branches" : activeBranch} <Sparkles size={13} /></span></footer>
         </div>
       </main>
     </div>
@@ -644,32 +835,44 @@ function StudentTable({ students: rows, compact = false }) {
   );
 }
 
-function ModulePage({ title, moduleId }) {
+function ModulePage({ title, moduleId, erpContext, activeBranch, dynamicOptions, onContextChanged }) {
   const module = erpModuleByLabel[title];
-  if (moduleId === "setup" && module) return <SetupPage module={module} />;
+  if (moduleId === "setup" && module) {
+    return <SetupPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+  }
   if (moduleId === "user-management" && module?.id === "role-menu-permissions") return <RolePermissionsPage />;
   if (moduleId === "user-management" && module?.id === "security-audit-logs") return <AuditLogsPage module={module} />;
   if (!module) {
     return <div className="panel module-error">This menu item does not have a configured module yet.</div>;
   }
-  if (module.id === "recorded-lessons") return <RecordedLessonsPage module={module} />;
+  if (module.id === "hrms-geofence") {
+    return <GeofenceMapPage erpContext={erpContext} activeBranch={activeBranch} />;
+  }
+  if (module.id === "recorded-lessons") {
+    return <RecordedLessonsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} />;
+  }
   if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage />;
   if (moduleId === "user-management" && module.id === "roles-permissions") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved demo role is not editable. Custom roles are stored as records and do not yet control application authorization.</span></div></div><ModuleRecordsPage module={module} /></>;
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
   if (moduleId === "user-management" && module.id === "user-accounts") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Account records only — no login is provisioned</strong><span>Invite delivery, password setup, account locking, and server-side authorization are not connected in this demo.</span></div></div><ModuleRecordsPage module={module} /></>;
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Staff user directory</strong><span>Create staff user profiles and assign their home branch and role.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
   if (moduleId === "user-management" && module.id === "user-branch-access") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Branch mappings are configuration records</strong><span>They are not yet enforced as data filters on API requests or reports.</span></div></div><ModuleRecordsPage module={module} /></>;
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
-  if (moduleId === "user-management" && module.id === "user-permission-overrides") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Overrides are stored, not applied</strong><span>Expiry dates and grant/deny rules are not evaluated by the demo authorization layer.</span></div></div><ModuleRecordsPage module={module} /></>;
-  }
-  return <ModuleRecordsPage module={module} />;
+  return <ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
 }
 
-function SetupPage({ module }) {
+function resolveFieldOptions(field, dynamicOptions) {
+  const dynamic = dynamicOptions?.[field.name];
+  if (dynamic?.length) {
+    return Array.from(new Set([...dynamic, ...(field.options || [])]));
+  }
+  return field.options;
+}
+
+function SetupPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -699,11 +902,15 @@ function SetupPage({ module }) {
     setSearch("");
     setNotice("");
     loadRecords();
-  }, [module.id]);
+  }, [module.id, activeBranch]);
 
   function startCreate() {
     setEditingId("");
-    setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""])));
+    const defaults = Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""]));
+    if (activeBranch && activeBranch !== "ALL" && Object.hasOwn(defaults, "branch")) {
+      defaults.branch = activeBranch;
+    }
+    setFormValues(defaults);
     setError("");
     setNotice("");
     setFormOpen(true);
@@ -741,6 +948,7 @@ function SetupPage({ module }) {
       setFormOpen(false);
       setNotice(`${module.label} saved successfully.`);
       await loadRecords();
+      onContextChanged?.();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -757,6 +965,7 @@ function SetupPage({ module }) {
       await readApiResponse(response);
       setNotice(`${module.label} deleted.`);
       await loadRecords();
+      onContextChanged?.();
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -773,13 +982,13 @@ function SetupPage({ module }) {
         <div><p className="eyebrow">ERP CONFIGURATION · {module.label.toUpperCase()}</p><h1>{module.label}</h1><p className="welcome-subtitle">Configure organization, academics, and system-wide defaults for your school.</p></div>
         <button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {module.label.toLowerCase()}</button>
       </div>
-      <div className="setup-context-bar"><span className="setup-context-icon"><Settings size={16} /></span><div><strong>Setup workspace</strong><small>Settings are organized by the three configuration areas in your setup blueprint.</small></div><span className="setup-record-count">{records.length} saved</span><button className="icon-button" onClick={loadRecords} aria-label="Refresh setup records"><RefreshCw size={15} /></button></div>
+      <div className="setup-context-bar"><span className="setup-context-icon"><Settings size={16} /></span><div><strong>Simple school setup</strong><small>Complete School & branches first, then Academic year & classes, then Holidays & defaults.</small></div><span className="setup-record-count">{records.length} saved</span><button className="icon-button" onClick={loadRecords} aria-label="Refresh setup records"><RefreshCw size={15} /></button></div>
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       {formOpen && (
         <form className="panel erp-record-form setup-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE CONFIGURATION" : "NEW CONFIGURATION"}</p><h2>{editingId ? `Edit ${module.label.toLowerCase()}` : module.label}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
-          <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
           {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Selected image filenames are saved with this configuration; file storage is not connected yet.</p>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
@@ -802,16 +1011,17 @@ function SetupPage({ module }) {
   );
 }
 
-function SetupField({ field, value, onChange }) {
+function SetupField({ field, optionsOverride, value, onChange }) {
+  const options = optionsOverride ?? field.options;
   if (field.type === "toggle") {
     return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => onChange(value === "true" ? "false" : "true")}><i /></button></label>;
   }
   if (field.type === "file") {
     return <label className="setup-file-field">{field.label}<input type="file" accept="image/png,image/svg+xml,image/jpeg" onChange={(event) => onChange(event.target.files?.[0]?.name ?? "")} /><small>{value || "PNG, SVG or JPG image"}</small></label>;
   }
-  if (field.options) {
+  if (options) {
     const selected = field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "");
-    return <label className="setup-field">{field.label}<Autocomplete multiple={Boolean(field.multiple)} options={field.options} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} renderInput={(params) => <TextField {...params} size="small" placeholder={field.multiple ? "Choose one or more" : "Select or type"} />} /></label>;
+    return <label className="setup-field">{field.label}<Autocomplete multiple={Boolean(field.multiple)} freeSolo options={options} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} onInputChange={(_, nextValue, reason) => { if (reason === "input" && !field.multiple) onChange(nextValue); }} renderInput={(params) => <TextField {...params} size="small" placeholder={field.multiple ? "Choose one or more" : "Select or type"} />} /></label>;
   }
   if (field.type === "textarea") {
     return <label className="setup-field setup-field-wide">{field.label}<textarea required={field.required} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
@@ -1081,21 +1291,31 @@ async function readApiResponse(response) {
   return payload;
 }
 
-function ErpField({ field, value, onChange }) {
+function ErpField({ field, optionsOverride, value, onChange }) {
   const updateValue = (nextValue) => onChange(nextValue ?? "");
+  const options = optionsOverride ?? field.options;
 
   if (field.type === "toggle") {
     return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => updateValue(value === "true" ? "false" : "true")}><i /></button></label>;
   }
 
+  if (field.type === "textarea") {
+    return (
+      <label key={field.name} className="setup-field-wide">
+        {field.label}
+        <textarea required={field.required} value={value ?? ""} onChange={(event) => updateValue(event.target.value)} />
+      </label>
+    );
+  }
+
   return (
     <label key={field.name}>
       {field.label}
-      {field.options ? (
+      {options ? (
         <Autocomplete
           multiple={Boolean(field.multiple)}
           freeSolo
-          options={field.options}
+          options={options}
           value={field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "")}
           onChange={(_, nextValue) => updateValue(field.multiple ? nextValue.join(", ") : nextValue)}
           onInputChange={(_, nextValue, reason) => {
@@ -1105,7 +1325,7 @@ function ErpField({ field, value, onChange }) {
         />
       ) : (
         <input
-          type={field.type}
+          type={field.type === "autocomplete" ? "text" : field.type}
           required={field.required}
           value={value ?? ""}
           onChange={(event) => updateValue(event.target.value)}
@@ -1210,7 +1430,7 @@ function AutomaticTimetablePage() {
   );
 }
 
-function ModuleRecordsPage({ module }) {
+function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -1234,12 +1454,19 @@ function ModuleRecordsPage({ module }) {
   }
 
   useEffect(() => {
+    setFormOpen(false);
+    setEditingId("");
+    setSearch("");
     loadRecords();
-  }, [module.id]);
+  }, [module.id, activeBranch]);
 
   function startCreate() {
     setEditingId("");
-    setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, ""])));
+    const defaults = Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""]));
+    if (activeBranch && activeBranch !== "ALL" && Object.hasOwn(defaults, "branch")) {
+      defaults.branch = activeBranch;
+    }
+    setFormValues(defaults);
     setError("");
     setFormOpen(true);
   }
@@ -1293,6 +1520,7 @@ function ModuleRecordsPage({ module }) {
       await readApiResponse(response);
       setFormOpen(false);
       await loadRecords();
+      onContextChanged?.();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -1307,6 +1535,7 @@ function ModuleRecordsPage({ module }) {
       const response = await apiFetch(`/api/erp/${module.id}/records/${record.id}`, { method: "DELETE" });
       await readApiResponse(response);
       await loadRecords();
+      onContextChanged?.();
     } catch (requestError) {
       setError(requestError.message);
     }
@@ -1320,18 +1549,17 @@ function ModuleRecordsPage({ module }) {
     "roles-permissions": "role",
     "user-accounts": "user",
     "user-branch-access": "branch access mapping",
-    "user-permission-overrides": "user override",
   }[module.id] ?? module.label.toLowerCase();
 
   return (
     <>
-      <div className="page-title-row"><div><p className="eyebrow">SCHOOL ERP · {module.id.toUpperCase().replaceAll("-", " ")}</p><h1>{module.label}</h1><p className="welcome-subtitle">Manage {recordNoun} records in your school workspace.</p></div><button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {recordNoun}</button></div>
-      <div className="module-insight"><div className="module-insight-icon"><Sparkles size={18} /></div><div><strong>{records.length} saved record{records.length === 1 ? "" : "s"}</strong><span>Changes are stored in your MongoDB Atlas database.</span></div><button onClick={loadRecords} aria-label="Refresh records"><RefreshCw size={15} /></button></div>
+      <div className="page-title-row"><div><p className="eyebrow">SCHOOL ERP · {module.id.toUpperCase().replaceAll("-", " ")}</p><h1>{module.label}</h1><p className="welcome-subtitle">Manage {recordNoun} records {activeBranch && activeBranch !== "ALL" ? `for branch ${activeBranch}` : "across your school"}.</p></div><button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {recordNoun}</button></div>
+      <div className="module-insight"><div className="module-insight-icon"><Sparkles size={18} /></div><div><strong>{records.length} saved record{records.length === 1 ? "" : "s"}</strong><span>{activeBranch && activeBranch !== "ALL" ? `Filtered to branch ${activeBranch} (plus shared records).` : "Showing records across all branches."}</span></div><button onClick={loadRecords} aria-label="Refresh records"><RefreshCw size={15} /></button></div>
       {error && !formOpen && <div className="module-error" role="alert">{error}</div>}
       {formOpen && (
         <form className="panel erp-record-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE RECORD" : "NEW RECORD"}</p><h2>{editingId ? `Edit ${recordNoun}` : `Add ${recordNoun}`}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
-          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : `Create ${recordNoun}`}</button></div>
         </form>
@@ -1349,14 +1577,370 @@ function ModuleRecordsPage({ module }) {
   );
 }
 
-function RecordedLessonsPage({ module }) {
+function parseCoordinatesFromInput(text) {
+  const match = text.match(/(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+    return null;
+  }
+  return { latitude: lat, longitude: lng };
+}
+
+function GeofenceMapPage({ erpContext, activeBranch }) {
+  const branches = erpContext?.branches || [];
+  const [selectedBranch, setSelectedBranch] = useState(() => (activeBranch && activeBranch !== "ALL" ? activeBranch : "school"));
+  const [latitude, setLatitude] = useState(28.6139);
+  const [longitude, setLongitude] = useState(77.209);
+  const [radiusMeters, setRadiusMeters] = useState("250");
+  const [allGeofences, setAllGeofences] = useState([]);
+  const [savedInfo, setSavedInfo] = useState(null);
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [mapsLink, setMapsLink] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const mapContainerRef = useRef(null);
+  const mapRef = useRef(null);
+  const markerRef = useRef(null);
+  const circleRef = useRef(null);
+
+  useEffect(() => {
+    if (activeBranch && activeBranch !== "ALL") {
+      setSelectedBranch(activeBranch);
+    }
+  }, [activeBranch]);
+
+  async function loadGeofences(branchToLoad = selectedBranch) {
+    setLoading(true);
+    setError("");
+    try {
+      const [listData, currentData] = await Promise.all([
+        apiFetch("/api/hrms/geofences").then(readApiResponse).catch(() => []),
+        apiFetch(`/api/hrms/geofence?branch=${encodeURIComponent(branchToLoad)}`)
+          .then((res) => (res.status === 404 ? null : readApiResponse(res)))
+          .catch(() => null),
+      ]);
+      setAllGeofences(Array.isArray(listData) ? listData : []);
+      if (currentData) {
+        setSavedInfo(currentData);
+        setLatitude(currentData.latitude);
+        setLongitude(currentData.longitude);
+        setRadiusMeters(String(currentData.radiusMeters));
+      } else {
+        setSavedInfo(null);
+      }
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    setNotice("");
+    loadGeofences(selectedBranch);
+  }, [selectedBranch]);
+
+  useEffect(() => {
+    if (!mapContainerRef.current || mapRef.current) return undefined;
+    const map = L.map(mapContainerRef.current, { center: [latitude, longitude], zoom: 16 });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19,
+    }).addTo(map);
+
+    const pinIcon = L.divIcon({
+      className: "geofence-pin-icon",
+      html: "<span class='geofence-pin-dot'></span>",
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+    });
+    const marker = L.marker([latitude, longitude], { draggable: true, icon: pinIcon }).addTo(map);
+    const circle = L.circle([latitude, longitude], {
+      radius: Number(radiusMeters) || 250,
+      color: "#216653",
+      fillColor: "#216653",
+      fillOpacity: 0.16,
+      weight: 2,
+    }).addTo(map);
+
+    marker.on("dragend", () => {
+      const pos = marker.getLatLng();
+      setLatitude(Number(pos.lat.toFixed(6)));
+      setLongitude(Number(pos.lng.toFixed(6)));
+      setNotice("");
+    });
+    map.on("click", (event) => {
+      setLatitude(Number(event.latlng.lat.toFixed(6)));
+      setLongitude(Number(event.latlng.lng.toFixed(6)));
+      setNotice("");
+    });
+
+    mapRef.current = map;
+    markerRef.current = marker;
+    circleRef.current = circle;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      markerRef.current = null;
+      circleRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mapRef.current || !markerRef.current || !circleRef.current) return;
+    const lat = Number(latitude);
+    const lng = Number(longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    markerRef.current.setLatLng([lat, lng]);
+    circleRef.current.setLatLng([lat, lng]);
+    circleRef.current.setRadius(Math.max(30, Math.min(3000, Number(radiusMeters) || 250)));
+    mapRef.current.panTo([lat, lng], { animate: true });
+  }, [latitude, longitude, radiusMeters]);
+
+  function useCurrentLocation() {
+    setError("");
+    setNotice("");
+    if (!navigator.geolocation) {
+      setError("Location access is not supported by this browser.");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLatitude(Number(position.coords.latitude.toFixed(6)));
+        setLongitude(Number(position.coords.longitude.toFixed(6)));
+        setNotice("Centered map on your current GPS location.");
+      },
+      (geoError) => {
+        setError(`Could not read location: ${geoError.message}`);
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  }
+
+  async function searchPlace(event) {
+    event.preventDefault();
+    if (!placeQuery.trim()) return;
+    setSearching(true);
+    setError("");
+    try {
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(placeQuery.trim())}`,
+      );
+      const results = await response.json();
+      if (!Array.isArray(results) || results.length === 0) {
+        setError("Location not found. Try adding your city name or paste a Google Maps link.");
+      } else {
+        setLatitude(Number(Number(results[0].lat).toFixed(6)));
+        setLongitude(Number(Number(results[0].lon).toFixed(6)));
+        setNotice(`Moved pin to: ${results[0].display_name}`);
+      }
+    } catch {
+      setError("Could not search location right now. Click on the map or paste a Google Maps link.");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  function applyMapsLink(text) {
+    setMapsLink(text);
+    const coords = parseCoordinatesFromInput(text);
+    if (coords) {
+      setLatitude(Number(coords.latitude.toFixed(6)));
+      setLongitude(Number(coords.longitude.toFixed(6)));
+      setError("");
+      setNotice("Coordinates extracted from link and applied to map.");
+    }
+  }
+
+  async function saveGeofence(event) {
+    event.preventDefault();
+    const rad = Number(radiusMeters);
+    if (!Number.isFinite(rad) || rad < 30 || rad > 3000) {
+      setError("Allowed radius must be between 30 and 3,000 metres.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await readApiResponse(
+        await apiFetch("/api/hrms/geofence", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            latitude: Number(latitude),
+            longitude: Number(longitude),
+            radiusMeters: rad,
+            branchCode: selectedBranch,
+          }),
+        }),
+      );
+      setSavedInfo(saved);
+      setNotice(
+        selectedBranch === "school"
+          ? `Default school boundary saved (${rad} m). Staff inside this circle can mark attendance.`
+          : `Branch ${selectedBranch} boundary saved (${rad} m). Staff assigned to ${selectedBranch} can mark attendance inside this circle.`,
+      );
+      await loadGeofences(selectedBranch);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const googleMapsVerifyUrl = `https://www.google.com/maps?q=${latitude},${longitude}`;
+
+  return (
+    <>
+      <div className="page-title-row">
+        <div>
+          <p className="eyebrow">HR & PAYROLL · ATTENDANCE GEOFENCE</p>
+          <h1>Attendance geofence (Map picker)</h1>
+          <p className="welcome-subtitle">
+            Click or drag the pin on the map to set where teachers & staff can mark attendance from their phone.
+          </p>
+        </div>
+        <button type="button" className="button button-outline" onClick={useCurrentLocation}>
+          <MapPin size={15} /> Use my current location
+        </button>
+      </div>
+
+      <div className="module-insight">
+        <div className="module-insight-icon"><MapPin size={18} /></div>
+        <div>
+          <strong>{savedInfo?.enabled ? `Active boundary (${selectedBranch === "school" ? "Default school" : selectedBranch})` : `No boundary saved yet for ${selectedBranch === "school" ? "Default school" : selectedBranch}`}</strong>
+          <span>
+            {branches.length > 0
+              ? "Multi-branch mode: set a boundary for each branch below (or Default school for unassigned staff)."
+              : "Single-school mode: save one boundary here. Teachers can punch in/out only inside this circle."}
+          </span>
+        </div>
+      </div>
+
+      {branches.length > 0 && (
+        <div className="panel geofence-branch-bar">
+          <strong>Select branch to configure:</strong>
+          <div className="geofence-branch-chips">
+            <button
+              type="button"
+              className={`role-chip ${selectedBranch === "school" ? "role-chip-active" : ""}`}
+              onClick={() => setSelectedBranch("school")}
+            >
+              Default school
+            </button>
+            {branches.map((branch) => {
+              const code = (branch.code || branch.name).trim();
+              const isConfigured = allGeofences.some((fence) => fence.branchCode === code && fence.enabled);
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  className={`role-chip ${selectedBranch === code ? "role-chip-active" : ""}`}
+                  onClick={() => setSelectedBranch(code)}
+                >
+                  {branch.code ? `${branch.code} · ${branch.name}` : branch.name}
+                  {isConfigured ? " ✓" : ""}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {error && <div className="module-error" role="alert">{error}</div>}
+      {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
+
+      <div className="panel geofence-picker-panel">
+        <div className="geofence-search-row">
+          <form onSubmit={searchPlace} className="geofence-search-form">
+            <input
+              value={placeQuery}
+              onChange={(event) => setPlaceQuery(event.target.value)}
+              placeholder="Search school name, area, or city..."
+            />
+            <button type="submit" className="button button-outline" disabled={searching}>
+              <Search size={14} /> {searching ? "Searching..." : "Find on map"}
+            </button>
+          </form>
+          <input
+            className="geofence-link-input"
+            value={mapsLink}
+            onChange={(event) => applyMapsLink(event.target.value)}
+            placeholder="Or paste Google Maps link / coordinates (e.g. 28.6139, 77.2090)"
+          />
+        </div>
+
+        <div ref={mapContainerRef} className="geofence-web-map" />
+
+        <form onSubmit={saveGeofence} className="geofence-controls-form">
+          <label>
+            Latitude
+            <input
+              type="number"
+              step="any"
+              required
+              value={latitude}
+              onChange={(event) => setLatitude(event.target.value)}
+            />
+          </label>
+          <label>
+            Longitude
+            <input
+              type="number"
+              step="any"
+              required
+              value={longitude}
+              onChange={(event) => setLongitude(event.target.value)}
+            />
+          </label>
+          <label>
+            Allowed radius (metres: 30 – 3000)
+            <input
+              type="number"
+              min="30"
+              max="3000"
+              required
+              value={radiusMeters}
+              onChange={(event) => setRadiusMeters(event.target.value)}
+            />
+          </label>
+          <div className="geofence-save-actions">
+            <a href={googleMapsVerifyUrl} target="_blank" rel="noreferrer" className="button button-outline">
+              Verify in Google Maps <ArrowUpRight size={14} />
+            </a>
+            <button type="submit" className="button button-primary" disabled={saving || loading}>
+              <Check size={15} /> {saving ? "Saving..." : "Save boundary"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </>
+  );
+}
+
+function RecordedLessonsPage({ module, activeBranch, dynamicOptions }) {
   const [lessons, setLessons] = useState([]);
   const [formOpen, setFormOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [file, setFile] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [cameraActive, setCameraActive] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
   const [values, setValues] = useState(Object.fromEntries(module.fields.map((field) => [field.name, ""])));
   const [reload, setReload] = useState(0);
+  const liveVideoRef = useRef(null);
+  const streamRef = useRef(null);
+  const recorderRef = useRef(null);
+  const chunksRef = useRef([]);
 
   useEffect(() => {
     let active = true;
@@ -1365,12 +1949,102 @@ function RecordedLessonsPage({ module }) {
       .then((data) => { if (active) setLessons(data); })
       .catch((requestError) => { if (active) setError(requestError.message); });
     return () => { active = false; };
-  }, [reload]);
+  }, [reload, activeBranch]);
+
+  useEffect(() => {
+    if (!recording) return undefined;
+    const timer = window.setInterval(() => setRecordSeconds((sec) => sec + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [recording]);
+
+  useEffect(() => () => {
+    stopCameraStream();
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, []);
+
+  function stopCameraStream() {
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+    setRecording(false);
+  }
+
+  function selectVideoFile(nextFile) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setFile(nextFile || null);
+    setPreviewUrl(nextFile ? URL.createObjectURL(nextFile) : "");
+  }
+
+  async function openCameraRecorder() {
+    setError("");
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("Live browser recording is unavailable here. Use 'Record from phone camera' or choose a video file.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: "environment" } },
+        audio: true,
+      });
+      streamRef.current = stream;
+      setCameraActive(true);
+      setRecordSeconds(0);
+      window.setTimeout(() => {
+        if (liveVideoRef.current) {
+          liveVideoRef.current.srcObject = stream;
+        }
+      }, 30);
+    } catch (cameraError) {
+      setError(`Could not open camera/microphone: ${cameraError.message}`);
+    }
+  }
+
+  function startRecording() {
+    if (!streamRef.current) return;
+    setError("");
+    chunksRef.current = [];
+    const mimeType = MediaRecorder.isTypeSupported("video/mp4")
+      ? "video/mp4"
+      : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus")
+        ? "video/webm;codecs=vp8,opus"
+        : "video/webm";
+    const extension = mimeType.includes("mp4") ? "mp4" : "webm";
+    const recorder = new MediaRecorder(streamRef.current, { mimeType });
+    recorder.ondataavailable = (event) => {
+      if (event.data && event.data.size > 0) chunksRef.current.push(event.data);
+    };
+    recorder.onstop = () => {
+      const blob = new Blob(chunksRef.current, { type: mimeType.split(";")[0] });
+      const recordedFile = new File([blob], `lesson-${Date.now()}.${extension}`, { type: blob.type });
+      selectVideoFile(recordedFile);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      setCameraActive(false);
+      setRecording(false);
+    };
+    recorderRef.current = recorder;
+    recorder.start(500);
+    setRecordSeconds(0);
+    setRecording(true);
+  }
+
+  function stopRecording() {
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    }
+  }
 
   async function uploadLesson(event) {
     event.preventDefault();
     if (!file) {
-      setError("Choose a recorded video before uploading.");
+      setError("Record or choose a video before uploading.");
       return;
     }
     if (file.size > 500 * 1024 * 1024) {
@@ -1386,7 +2060,7 @@ function RecordedLessonsPage({ module }) {
     try {
       await readApiResponse(await apiFetch("/api/lms/recorded-lessons", { method: "POST", body: formData }));
       setFormOpen(false);
-      setFile(null);
+      selectVideoFile(null);
       setValues(Object.fromEntries(module.fields.map((field) => [field.name, ""])));
       setReload((current) => current + 1);
     } catch (requestError) {
@@ -1406,13 +2080,53 @@ function RecordedLessonsPage({ module }) {
     }
   }
 
+  const formattedTime = `${String(Math.floor(recordSeconds / 60)).padStart(2, "0")}:${String(recordSeconds % 60).padStart(2, "0")}`;
+
   return (
     <>
-      <div className="page-title-row"><div><p className="eyebrow">LEARNING MANAGEMENT · VIDEO LIBRARY</p><h1>Recorded lessons</h1><p className="welcome-subtitle">Upload class recordings and keep them organized by grade and subject.</p></div><button className="button button-primary" onClick={() => { setError(""); setFormOpen((current) => !current); }}><Upload size={15} /> Upload a video</button></div>
-      <div className="module-insight"><div className="module-insight-icon"><Video size={18} /></div><div><strong>MongoDB Atlas GridFS video library</strong><span>MP4, WebM, MOV, or M4V · Maximum 500 MB per recording.</span></div><button onClick={() => setReload((current) => current + 1)} aria-label="Refresh videos"><RefreshCw size={15} /></button></div>
+      <div className="page-title-row"><div><p className="eyebrow">LEARNING MANAGEMENT · VIDEO LIBRARY</p><h1>Recorded lessons</h1><p className="welcome-subtitle">Record a lesson from your phone or computer camera, or upload an existing video.</p></div><button className="button button-primary" onClick={() => { setError(""); setFormOpen((current) => !current); }}><Video size={15} /> Record or upload video</button></div>
+      <div className="module-insight"><div className="module-insight-icon"><Video size={18} /></div><div><strong>Phone & camera recording supported</strong><span>MP4, WebM, MOV, or M4V · Up to 500 MB per lesson.</span></div><button onClick={() => setReload((current) => current + 1)} aria-label="Refresh videos"><RefreshCw size={15} /></button></div>
       {error && <div className="module-error" role="alert">{error}</div>}
-      {formOpen && <form className="panel erp-record-form" onSubmit={uploadLesson}><div className="panel-heading"><div><p className="eyebrow">NEW CLASS RECORDING</p><h2>Upload a lesson video</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close upload form"><X size={18} /></button></div><div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} value={values[field.name]} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}<label className="video-file-field">Recorded video<input type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v" required onChange={(event) => setFile(event.target.files?.[0] ?? null)} /><small>{file ? `${file.name} · ${(file.size / (1024 * 1024)).toFixed(1)} MB` : "Choose an MP4, WebM, MOV, or M4V recording."}</small></label></div><div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={uploading}>{uploading ? "Uploading to Atlas..." : "Upload recording"}</button></div></form>}
-      <section className="recorded-video-grid">{lessons.map((lesson) => <article className="panel recorded-video-card" key={lesson.id}><video controls preload="metadata" src={`/api/lms/recorded-lessons/${lesson.id}/video`} /><div className="recorded-video-meta"><div><strong>{lesson.title}</strong><span>{lesson.grade}{lesson.section ? ` · Section ${lesson.section}` : ""} · {lesson.subject}</span><small>{lesson.teacher || "Teacher"} · {(lesson.size / (1024 * 1024)).toFixed(1)} MB</small></div><button className="row-more danger-action" onClick={() => deleteLesson(lesson)} aria-label={`Delete ${lesson.title}`}><Trash2 size={15} /></button></div></article>)}{!lessons.length && <div className="panel recorded-empty"><span><Video size={24} /></span><strong>No recorded lessons yet</strong><p>Upload a class recording to share it with the right grade and subject.</p><button className="button button-outline" onClick={() => setFormOpen(true)}><Upload size={14} /> Upload first video</button></div>}</section>
+      {formOpen && (
+        <form className="panel erp-record-form" onSubmit={uploadLesson}>
+          <div className="panel-heading"><div><p className="eyebrow">NEW CLASS RECORDING</p><h2>Record or upload lesson video</h2></div><button type="button" className="icon-button" onClick={() => { stopCameraStream(); setFormOpen(false); }} aria-label="Close upload form"><X size={18} /></button></div>
+          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={values[field.name]} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="video-capture-actions">
+            <label className="button button-outline video-capture-btn">
+              <Camera size={15} /> Record from phone camera
+              <input type="file" accept="video/*" capture="environment" hidden onChange={(event) => selectVideoFile(event.target.files?.[0] ?? null)} />
+            </label>
+            <button type="button" className="button button-outline" onClick={cameraActive ? stopCameraStream : openCameraRecorder}>
+              <Video size={15} /> {cameraActive ? "Close camera" : "Record in browser"}
+            </button>
+            <label className="button button-outline video-capture-btn">
+              <Upload size={15} /> Choose video file
+              <input type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v" hidden onChange={(event) => selectVideoFile(event.target.files?.[0] ?? null)} />
+            </label>
+          </div>
+          {cameraActive && (
+            <div className="camera-recorder-box">
+              <video ref={liveVideoRef} autoPlay muted playsInline className="camera-live-preview" />
+              <div className="camera-recorder-bar">
+                <span className="recording-timer">{recording ? `● Recording ${formattedTime}` : "Camera ready"}</span>
+                {recording ? (
+                  <button type="button" className="button button-primary" onClick={stopRecording}><Square size={14} /> Stop recording</button>
+                ) : (
+                  <button type="button" className="button button-primary" onClick={startRecording}><Video size={15} /> Start recording</button>
+                )}
+              </div>
+            </div>
+          )}
+          {file && (
+            <div className="video-selected-box">
+              <div><strong>Ready to upload:</strong> <span>{file.name} · {(file.size / (1024 * 1024)).toFixed(1)} MB</span></div>
+              {previewUrl && <video controls src={previewUrl} className="camera-live-preview" />}
+            </div>
+          )}
+          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => { stopCameraStream(); setFormOpen(false); }}>Cancel</button><button className="button button-primary" disabled={uploading}>{uploading ? "Uploading..." : "Upload recording"}</button></div>
+        </form>
+      )}
+      <section className="recorded-video-grid">{lessons.map((lesson) => <article className="panel recorded-video-card" key={lesson.id}><video controls preload="metadata" src={`/api/lms/recorded-lessons/${lesson.id}/video`} /><div className="recorded-video-meta"><div><strong>{lesson.title}</strong><span>{lesson.grade}{lesson.section ? ` · Section ${lesson.section}` : ""} · {lesson.subject}</span><small>{lesson.teacher || "Teacher"} · {(lesson.size / (1024 * 1024)).toFixed(1)} MB</small></div><button className="row-more danger-action" onClick={() => deleteLesson(lesson)} aria-label={`Delete ${lesson.title}`}><Trash2 size={15} /></button></div></article>)}{!lessons.length && <div className="panel recorded-empty"><span><Video size={24} /></span><strong>No recorded lessons yet</strong><p>Record a class video from your phone or computer and share it with students.</p><button className="button button-outline" onClick={() => setFormOpen(true)}><Video size={14} /> Record or upload first video</button></div>}</section>
     </>
   );
 }

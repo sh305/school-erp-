@@ -80,6 +80,7 @@ public sealed class ErpRecord
     public string? Id { get; set; }
 
     public required string ModuleId { get; set; }
+    public string? BranchCode { get; set; }
     public required string Title { get; set; }
     public required string Status { get; set; }
     public required Dictionary<string, string> Fields { get; set; }
@@ -108,17 +109,19 @@ public sealed record ErpScreenMutationResult(
 public interface IErpScreenService
 {
     string ModuleId { get; }
-    Task<IReadOnlyList<ErpRecord>> GetRecordsAsync(CancellationToken cancellationToken);
+    Task<IReadOnlyList<ErpRecord>> GetRecordsAsync(CancellationToken cancellationToken, string? branchCode = null);
     Task<ErpRecord?> GetRecordAsync(string id, CancellationToken cancellationToken);
     Task<ErpScreenMutationResult> CreateAsync(
         SaveErpRecordRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? branchCode = null);
     Task<ErpScreenMutationResult> UpdateAsync(
         string id,
         SaveErpRecordRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? branchCode = null);
     Task<ErpScreenMutationResult> DeleteAsync(
         string id,
         ClaimsPrincipal user,
@@ -257,9 +260,36 @@ public abstract class ErpScreenService<TModel>(
 
     public string ModuleId { get; } = moduleId;
 
-    public async Task<IReadOnlyList<ErpRecord>> GetRecordsAsync(CancellationToken cancellationToken)
+    private static readonly HashSet<string> GlobalModules = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "setup-organization-profile",
+        "setup-branch-master",
+        "setup-academic-session",
+        "setup-system-preferences",
+        "setup-subjects-streams",
+        "roles-permissions",
+        "role-menu-permissions",
+        "user-accounts",
+        "user-branch-access",
+        "security-audit-logs"
+    };
+
+    public async Task<IReadOnlyList<ErpRecord>> GetRecordsAsync(
+        CancellationToken cancellationToken,
+        string? branchCode = null)
     {
         var filter = Builders<ErpRecord>.Filter.Eq(record => record.ModuleId, ModuleId);
+        var normalizedBranch = NormalizeBranchCode(branchCode);
+        if (!string.IsNullOrEmpty(normalizedBranch) && !GlobalModules.Contains(ModuleId))
+        {
+            filter = Builders<ErpRecord>.Filter.And(
+                filter,
+                Builders<ErpRecord>.Filter.Or(
+                    Builders<ErpRecord>.Filter.Eq(record => record.BranchCode, normalizedBranch),
+                    Builders<ErpRecord>.Filter.Eq(record => record.BranchCode, null),
+                    Builders<ErpRecord>.Filter.Eq(record => record.BranchCode, string.Empty)));
+        }
+
         return await _records.Find(filter)
             .SortByDescending(record => record.UpdatedAtUtc)
             .Limit(200)
@@ -277,9 +307,10 @@ public abstract class ErpScreenService<TModel>(
     public async Task<ErpScreenMutationResult> CreateAsync(
         SaveErpRecordRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? branchCode = null)
     {
-        if (!TryCreateRecord(request, out var record, out var error))
+        if (!TryCreateRecord(request, branchCode, out var record, out var error))
         {
             return new ErpScreenMutationResult(ErpScreenMutationStatus.Invalid, Error: error);
         }
@@ -297,7 +328,8 @@ public abstract class ErpScreenService<TModel>(
         string id,
         SaveErpRecordRequest request,
         ClaimsPrincipal user,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? branchCode = null)
     {
         var filter = Builders<ErpRecord>.Filter.And(
             Builders<ErpRecord>.Filter.Eq(record => record.Id, id),
@@ -313,7 +345,7 @@ public abstract class ErpScreenService<TModel>(
             return new ErpScreenMutationResult(ErpScreenMutationStatus.Forbidden);
         }
 
-        if (!TryCreateRecord(request, out var updatedRecord, out var error))
+        if (!TryCreateRecord(request, branchCode ?? existing.BranchCode, out var updatedRecord, out var error))
         {
             return new ErpScreenMutationResult(ErpScreenMutationStatus.Invalid, Error: error);
         }
@@ -355,8 +387,17 @@ public abstract class ErpScreenService<TModel>(
             : new ErpScreenMutationResult(ErpScreenMutationStatus.Succeeded);
     }
 
+    private static string NormalizeBranchCode(string? branchCode)
+    {
+        var trimmed = branchCode?.Trim() ?? string.Empty;
+        return string.IsNullOrEmpty(trimmed) || trimmed.Equals("ALL", StringComparison.OrdinalIgnoreCase)
+            ? string.Empty
+            : trimmed;
+    }
+
     private bool TryCreateRecord(
         SaveErpRecordRequest request,
+        string? branchCode,
         out ErpRecord? record,
         out string error)
     {
@@ -374,10 +415,18 @@ public abstract class ErpScreenService<TModel>(
             return false;
         }
 
+        var normalizedBranch = GlobalModules.Contains(ModuleId)
+            ? string.Empty
+            : NormalizeBranchCode(
+                fields.TryGetValue("branch", out var fieldBranch) && !string.IsNullOrWhiteSpace(fieldBranch)
+                    ? fieldBranch
+                    : branchCode);
+
         var now = DateTime.UtcNow;
         record = new ErpRecord
         {
             ModuleId = ModuleId,
+            BranchCode = normalizedBranch,
             Title = request.Title.Trim(),
             Status = string.IsNullOrWhiteSpace(request.Status)
                 ? "Active"

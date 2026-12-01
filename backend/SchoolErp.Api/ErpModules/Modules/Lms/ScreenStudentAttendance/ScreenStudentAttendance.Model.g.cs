@@ -12,8 +12,9 @@ public sealed class ScreenStudentAttendanceModel : ErpScreenModel
     public DateTimeOffset? Date { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
+    [Required]
     public string? Grade { get; init; }
 
     [JsonPropertyName("section")]
@@ -24,6 +25,7 @@ public sealed class ScreenStudentAttendanceModel : ErpScreenModel
     [JsonPropertyName("studentName")]
     [Display(Name = "Student name")]
     [StringLength(2000)]
+    [Required]
     public string? StudentName { get; init; }
 
     [JsonPropertyName("status")]

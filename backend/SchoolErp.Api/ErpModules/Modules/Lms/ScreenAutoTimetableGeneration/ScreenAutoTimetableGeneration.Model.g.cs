@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Automatic timetable generation screen.</summary>
+/// <summary>Typed fields for the Auto timetable builder screen.</summary>
 public sealed class ScreenAutoTimetableGenerationModel : ErpScreenModel
 {
     [JsonPropertyName("academicYear")]
@@ -12,7 +12,7 @@ public sealed class ScreenAutoTimetableGenerationModel : ErpScreenModel
     public string? AcademicYear { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
     [Required]
     public string? Grade { get; init; }

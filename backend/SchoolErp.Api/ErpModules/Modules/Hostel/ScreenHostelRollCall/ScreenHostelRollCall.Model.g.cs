@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Roll call screen.</summary>
+/// <summary>Typed fields for the Daily roll call & leave screen.</summary>
 public sealed class ScreenHostelRollCallModel : ErpScreenModel
 {
     [JsonPropertyName("date")]
@@ -16,19 +16,20 @@ public sealed class ScreenHostelRollCallModel : ErpScreenModel
     [StringLength(2000)]
     public string? HostelName { get; init; }
 
-    [JsonPropertyName("studentId")]
-    [Display(Name = "Student ID")]
-    [StringLength(2000)]
-    public string? StudentId { get; init; }
-
     [JsonPropertyName("studentName")]
     [Display(Name = "Student name")]
     [StringLength(2000)]
+    [Required]
     public string? StudentName { get; init; }
 
     [JsonPropertyName("attendanceStatus")]
     [Display(Name = "Attendance status")]
     [StringLength(2000)]
     public string? AttendanceStatus { get; init; }
+
+    [JsonPropertyName("remarks")]
+    [Display(Name = "Leave / outpass note")]
+    [StringLength(2000)]
+    public string? Remarks { get; init; }
 
 }

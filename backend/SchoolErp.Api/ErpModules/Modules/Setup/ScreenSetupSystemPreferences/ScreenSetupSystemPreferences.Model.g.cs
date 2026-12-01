@@ -3,36 +3,42 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the System preferences screen.</summary>
+/// <summary>Typed fields for the School defaults & prefixes screen.</summary>
 public sealed class ScreenSetupSystemPreferencesModel : ErpScreenModel
 {
     [JsonPropertyName("systemLanguage")]
-    [Display(Name = "System language")]
+    [Display(Name = "Language")]
     [StringLength(2000)]
     public string? SystemLanguage { get; init; }
 
-    [JsonPropertyName("timeZone")]
-    [Display(Name = "Time zone")]
-    [StringLength(2000)]
-    public string? TimeZone { get; init; }
-
-    [JsonPropertyName("dateFormat")]
-    [Display(Name = "Date display format")]
-    [StringLength(2000)]
-    public string? DateFormat { get; init; }
-
     [JsonPropertyName("currency")]
-    [Display(Name = "Currency & symbol")]
+    [Display(Name = "Currency")]
     [StringLength(2000)]
     public string? Currency { get; init; }
+
+    [JsonPropertyName("dateFormat")]
+    [Display(Name = "Date format")]
+    [StringLength(2000)]
+    public string? DateFormat { get; init; }
 
     [JsonPropertyName("attendanceMode")]
     [Display(Name = "Attendance mode")]
     [StringLength(2000)]
     public string? AttendanceMode { get; init; }
 
-    [JsonPropertyName("adminTwoFactor")]
-    [Display(Name = "2-factor auth for admin login")]
-    public bool? AdminTwoFactor { get; init; }
+    [JsonPropertyName("weeklyOffDays")]
+    [Display(Name = "Weekly off days")]
+    [StringLength(2000)]
+    public string? WeeklyOffDays { get; init; }
+
+    [JsonPropertyName("admissionPrefix")]
+    [Display(Name = "Admission no. prefix (e.g. ADM-)")]
+    [StringLength(2000)]
+    public string? AdmissionPrefix { get; init; }
+
+    [JsonPropertyName("feeReceiptPrefix")]
+    [Display(Name = "Fee receipt prefix (e.g. REC-)")]
+    [StringLength(2000)]
+    public string? FeeReceiptPrefix { get; init; }
 
 }

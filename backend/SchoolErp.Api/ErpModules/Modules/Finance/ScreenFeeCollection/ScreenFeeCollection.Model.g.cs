@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Fee collection screen.</summary>
+/// <summary>Typed fields for the Fee collection & receipts screen.</summary>
 public sealed class ScreenFeeCollectionModel : ErpScreenModel
 {
     [JsonPropertyName("studentName")]
@@ -13,12 +13,18 @@ public sealed class ScreenFeeCollectionModel : ErpScreenModel
     public string? StudentName { get; init; }
 
     [JsonPropertyName("studentId")]
-    [Display(Name = "Student ID")]
+    [Display(Name = "Admission / ID no.")]
     [StringLength(2000)]
     public string? StudentId { get; init; }
 
+    [JsonPropertyName("grade")]
+    [Display(Name = "Class / grade")]
+    [StringLength(2000)]
+    public string? Grade { get; init; }
+
     [JsonPropertyName("amount")]
-    [Display(Name = "Amount")]
+    [Display(Name = "Amount paid")]
+    [Required]
     public decimal? Amount { get; init; }
 
     [JsonPropertyName("paymentDate")]

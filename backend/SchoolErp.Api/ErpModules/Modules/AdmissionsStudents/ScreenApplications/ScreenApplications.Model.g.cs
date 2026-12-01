@@ -3,11 +3,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Applications screen.</summary>
+/// <summary>Typed fields for the Applications & enrollment screen.</summary>
 public sealed class ScreenApplicationsModel : ErpScreenModel
 {
     [JsonPropertyName("applicationNumber")]
-    [Display(Name = "Application number")]
+    [Display(Name = "Application no.")]
     [StringLength(2000)]
     [Required]
     public string? ApplicationNumber { get; init; }
@@ -19,13 +19,18 @@ public sealed class ScreenApplicationsModel : ErpScreenModel
     public string? StudentName { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class applying for")]
     [StringLength(2000)]
     public string? Grade { get; init; }
 
-    [JsonPropertyName("submittedOn")]
-    [Display(Name = "Submitted on")]
-    public DateTimeOffset? SubmittedOn { get; init; }
+    [JsonPropertyName("interviewDate")]
+    [Display(Name = "Interaction / test date")]
+    public DateTimeOffset? InterviewDate { get; init; }
+
+    [JsonPropertyName("branch")]
+    [Display(Name = "Branch / campus")]
+    [StringLength(2000)]
+    public string? Branch { get; init; }
 
     [JsonPropertyName("status")]
     [Display(Name = "Status")]

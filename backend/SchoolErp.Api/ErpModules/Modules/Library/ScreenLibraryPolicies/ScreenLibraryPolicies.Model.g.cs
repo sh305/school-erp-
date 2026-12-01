@@ -3,11 +3,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Issue & return policies screen.</summary>
+/// <summary>Typed fields for the Rules & overdue fines screen.</summary>
 public sealed class ScreenLibraryPoliciesModel : ErpScreenModel
 {
     [JsonPropertyName("policyName")]
-    [Display(Name = "Policy name")]
+    [Display(Name = "Rule / fine name")]
     [StringLength(2000)]
     [Required]
     public string? PolicyName { get; init; }
@@ -18,15 +18,20 @@ public sealed class ScreenLibraryPoliciesModel : ErpScreenModel
     public string? MemberType { get; init; }
 
     [JsonPropertyName("maxBooks")]
-    [Display(Name = "Maximum books")]
+    [Display(Name = "Max books allowed")]
     public decimal? MaxBooks { get; init; }
 
     [JsonPropertyName("loanDays")]
-    [Display(Name = "Loan period (days)")]
+    [Display(Name = "Loan days")]
     public decimal? LoanDays { get; init; }
 
-    [JsonPropertyName("renewalsAllowed")]
-    [Display(Name = "Renewals allowed")]
-    public decimal? RenewalsAllowed { get; init; }
+    [JsonPropertyName("dailyRate")]
+    [Display(Name = "Late fine per day")]
+    public decimal? DailyRate { get; init; }
+
+    [JsonPropertyName("status")]
+    [Display(Name = "Status")]
+    [StringLength(2000)]
+    public string? Status { get; init; }
 
 }

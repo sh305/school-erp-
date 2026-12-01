@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Room allotment screen.</summary>
+/// <summary>Typed fields for the Student room allotment screen.</summary>
 public sealed class ScreenHostelAllotmentModel : ErpScreenModel
 {
     [JsonPropertyName("studentId")]
@@ -31,7 +31,7 @@ public sealed class ScreenHostelAllotmentModel : ErpScreenModel
     public string? RoomNumber { get; init; }
 
     [JsonPropertyName("bedNumber")]
-    [Display(Name = "Bed number")]
+    [Display(Name = "Bed no.")]
     [StringLength(2000)]
     public string? BedNumber { get; init; }
 

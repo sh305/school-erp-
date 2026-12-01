@@ -1,5 +1,4 @@
 const expo = require("./app.json").expo;
-const mapsKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY;
 
 module.exports = {
   ...expo,
@@ -13,17 +12,10 @@ module.exports = {
     ...(expo.plugins || []),
     "expo-secure-store",
     [
-      "react-native-maps",
-      {
-        androidGoogleMapsApiKey: mapsKey,
-        iosGoogleMapsApiKey: mapsKey,
-      },
-    ],
-    [
       "expo-camera",
       {
-        cameraPermission: "Allow Greenfield Academy to take teacher profile and attendance photos.",
-        microphonePermission: false,
+        cameraPermission: "Allow Greenfield Academy to record lesson videos and take attendance photos.",
+        microphonePermission: "Allow Greenfield Academy to record audio for lesson videos.",
       },
     ],
     [

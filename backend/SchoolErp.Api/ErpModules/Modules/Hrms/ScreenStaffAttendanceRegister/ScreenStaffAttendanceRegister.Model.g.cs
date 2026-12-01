@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Staff attendance register screen.</summary>
+/// <summary>Typed fields for the Staff attendance screen.</summary>
 public sealed class ScreenStaffAttendanceRegisterModel : ErpScreenModel
 {
     [JsonPropertyName("date")]
@@ -12,22 +12,23 @@ public sealed class ScreenStaffAttendanceRegisterModel : ErpScreenModel
     public DateTimeOffset? Date { get; init; }
 
     [JsonPropertyName("employeeName")]
-    [Display(Name = "Employee name")]
+    [Display(Name = "Staff name")]
     [StringLength(2000)]
+    [Required]
     public string? EmployeeName { get; init; }
 
     [JsonPropertyName("checkIn")]
-    [Display(Name = "Check-in")]
+    [Display(Name = "Check-in time")]
     [StringLength(2000)]
     public string? CheckIn { get; init; }
 
     [JsonPropertyName("checkOut")]
-    [Display(Name = "Check-out")]
+    [Display(Name = "Check-out time")]
     [StringLength(2000)]
     public string? CheckOut { get; init; }
 
     [JsonPropertyName("status")]
-    [Display(Name = "Status")]
+    [Display(Name = "Attendance status")]
     [StringLength(2000)]
     public string? Status { get; init; }
 

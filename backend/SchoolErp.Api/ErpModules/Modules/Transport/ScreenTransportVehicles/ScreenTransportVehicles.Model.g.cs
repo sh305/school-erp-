@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 public sealed class ScreenTransportVehiclesModel : ErpScreenModel
 {
     [JsonPropertyName("vehicleNumber")]
-    [Display(Name = "Vehicle number")]
+    [Display(Name = "Bus / vehicle no.")]
     [StringLength(2000)]
     [Required]
     public string? VehicleNumber { get; init; }
@@ -18,12 +18,17 @@ public sealed class ScreenTransportVehiclesModel : ErpScreenModel
     public string? VehicleType { get; init; }
 
     [JsonPropertyName("driver")]
-    [Display(Name = "Driver")]
+    [Display(Name = "Driver name")]
     [StringLength(2000)]
     public string? Driver { get; init; }
 
+    [JsonPropertyName("phone")]
+    [Display(Name = "Driver phone")]
+    [StringLength(2000)]
+    public string? Phone { get; init; }
+
     [JsonPropertyName("capacity")]
-    [Display(Name = "Capacity")]
+    [Display(Name = "Seat capacity")]
     public decimal? Capacity { get; init; }
 
     [JsonPropertyName("status")]

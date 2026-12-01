@@ -3,11 +3,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Leave requests & approvals screen.</summary>
+/// <summary>Typed fields for the Leave requests & balances screen.</summary>
 public sealed class ScreenLeaveRequestsModel : ErpScreenModel
 {
     [JsonPropertyName("employeeName")]
-    [Display(Name = "Employee name")]
+    [Display(Name = "Staff name")]
     [StringLength(2000)]
     [Required]
     public string? EmployeeName { get; init; }
@@ -24,6 +24,10 @@ public sealed class ScreenLeaveRequestsModel : ErpScreenModel
     [JsonPropertyName("toDate")]
     [Display(Name = "To")]
     public DateTimeOffset? ToDate { get; init; }
+
+    [JsonPropertyName("remaining")]
+    [Display(Name = "Remaining balance")]
+    public decimal? Remaining { get; init; }
 
     [JsonPropertyName("status")]
     [Display(Name = "Approval status")]

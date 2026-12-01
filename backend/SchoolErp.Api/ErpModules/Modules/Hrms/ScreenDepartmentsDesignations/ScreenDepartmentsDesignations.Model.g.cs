@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Departments & designations screen.</summary>
+/// <summary>Typed fields for the Departments & roles screen.</summary>
 public sealed class ScreenDepartmentsDesignationsModel : ErpScreenModel
 {
     [JsonPropertyName("name")]
@@ -18,7 +18,7 @@ public sealed class ScreenDepartmentsDesignationsModel : ErpScreenModel
     public string? Type { get; init; }
 
     [JsonPropertyName("manager")]
-    [Display(Name = "Manager")]
+    [Display(Name = "Head / manager")]
     [StringLength(2000)]
     public string? Manager { get; init; }
 

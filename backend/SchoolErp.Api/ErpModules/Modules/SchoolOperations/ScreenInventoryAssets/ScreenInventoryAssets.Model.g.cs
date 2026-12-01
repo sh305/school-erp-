@@ -22,7 +22,7 @@ public sealed class ScreenInventoryAssetsModel : ErpScreenModel
     public decimal? Quantity { get; init; }
 
     [JsonPropertyName("location")]
-    [Display(Name = "Location")]
+    [Display(Name = "Location / room")]
     [StringLength(2000)]
     public string? Location { get; init; }
 

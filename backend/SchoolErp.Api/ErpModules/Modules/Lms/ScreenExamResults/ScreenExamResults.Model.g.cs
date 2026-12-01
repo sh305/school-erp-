@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Marks & results screen.</summary>
+/// <summary>Typed fields for the Marks & report cards screen.</summary>
 public sealed class ScreenExamResultsModel : ErpScreenModel
 {
     [JsonPropertyName("studentName")]
@@ -13,9 +13,19 @@ public sealed class ScreenExamResultsModel : ErpScreenModel
     public string? StudentName { get; init; }
 
     [JsonPropertyName("examName")]
-    [Display(Name = "Examination")]
+    [Display(Name = "Exam name")]
     [StringLength(2000)]
     public string? ExamName { get; init; }
+
+    [JsonPropertyName("term")]
+    [Display(Name = "Term")]
+    [StringLength(2000)]
+    public string? Term { get; init; }
+
+    [JsonPropertyName("grade")]
+    [Display(Name = "Class / grade")]
+    [StringLength(2000)]
+    public string? Grade { get; init; }
 
     [JsonPropertyName("subject")]
     [Display(Name = "Subject")]
@@ -26,9 +36,9 @@ public sealed class ScreenExamResultsModel : ErpScreenModel
     [Display(Name = "Marks")]
     public decimal? Marks { get; init; }
 
-    [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [JsonPropertyName("overallGrade")]
+    [Display(Name = "Grade / result")]
     [StringLength(2000)]
-    public string? Grade { get; init; }
+    public string? OverallGrade { get; init; }
 
 }

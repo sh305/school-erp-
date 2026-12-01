@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Guardians & contacts screen.</summary>
+/// <summary>Typed fields for the Parents & guardians screen.</summary>
 public sealed class ScreenGuardiansContactsModel : ErpScreenModel
 {
     [JsonPropertyName("studentName")]
@@ -13,7 +13,7 @@ public sealed class ScreenGuardiansContactsModel : ErpScreenModel
     public string? StudentName { get; init; }
 
     [JsonPropertyName("guardianName")]
-    [Display(Name = "Guardian name")]
+    [Display(Name = "Parent / guardian name")]
     [StringLength(2000)]
     [Required]
     public string? GuardianName { get; init; }
@@ -24,8 +24,9 @@ public sealed class ScreenGuardiansContactsModel : ErpScreenModel
     public string? Relationship { get; init; }
 
     [JsonPropertyName("phone")]
-    [Display(Name = "Phone")]
+    [Display(Name = "Phone number")]
     [StringLength(2000)]
+    [Required]
     public string? Phone { get; init; }
 
     [JsonPropertyName("email")]

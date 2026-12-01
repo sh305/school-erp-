@@ -6,11 +6,6 @@ using System.Text.Json.Serialization;
 /// <summary>Typed fields for the Classes & sections screen.</summary>
 public sealed class ScreenSetupClassesSectionsModel : ErpScreenModel
 {
-    [JsonPropertyName("wing")]
-    [Display(Name = "Select wing")]
-    [StringLength(2000)]
-    public string? Wing { get; init; }
-
     [JsonPropertyName("className")]
     [Display(Name = "Class / grade name")]
     [StringLength(2000)]
@@ -18,22 +13,22 @@ public sealed class ScreenSetupClassesSectionsModel : ErpScreenModel
     public string? ClassName { get; init; }
 
     [JsonPropertyName("promotionOrder")]
-    [Display(Name = "Numeric order (for promotion)")]
+    [Display(Name = "Order number (1, 2, 3...)")]
     [Required]
     public decimal? PromotionOrder { get; init; }
 
     [JsonPropertyName("sections")]
-    [Display(Name = "Sections to assign")]
+    [Display(Name = "Sections (e.g. A, B, C)")]
     [StringLength(2000)]
     public string? Sections { get; init; }
 
     [JsonPropertyName("sectionCapacity")]
-    [Display(Name = "Max student capacity per section")]
+    [Display(Name = "Max students per section")]
     public decimal? SectionCapacity { get; init; }
 
-    [JsonPropertyName("classTeacher")]
-    [Display(Name = "Assign class teacher (Section A)")]
+    [JsonPropertyName("branch")]
+    [Display(Name = "Branch / campus")]
     [StringLength(2000)]
-    public string? ClassTeacher { get; init; }
+    public string? Branch { get; init; }
 
 }

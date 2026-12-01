@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Outstanding dues screen.</summary>
+/// <summary>Typed fields for the Pending dues screen.</summary>
 public sealed class ScreenDuesRemindersModel : ErpScreenModel
 {
     [JsonPropertyName("studentName")]
@@ -13,12 +13,13 @@ public sealed class ScreenDuesRemindersModel : ErpScreenModel
     public string? StudentName { get; init; }
 
     [JsonPropertyName("studentId")]
-    [Display(Name = "Student ID")]
+    [Display(Name = "Admission / ID no.")]
     [StringLength(2000)]
     public string? StudentId { get; init; }
 
     [JsonPropertyName("amountDue")]
     [Display(Name = "Amount due")]
+    [Required]
     public decimal? AmountDue { get; init; }
 
     [JsonPropertyName("dueDate")]

@@ -3,11 +3,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Mess & meal plans screen.</summary>
+/// <summary>Typed fields for the Mess, visitors & notices screen.</summary>
 public sealed class ScreenHostelMessModel : ErpScreenModel
 {
     [JsonPropertyName("planName")]
-    [Display(Name = "Meal plan")]
+    [Display(Name = "Meal plan / notice title")]
     [StringLength(2000)]
     [Required]
     public string? PlanName { get; init; }
@@ -18,12 +18,12 @@ public sealed class ScreenHostelMessModel : ErpScreenModel
     public string? HostelName { get; init; }
 
     [JsonPropertyName("mealType")]
-    [Display(Name = "Meal type")]
+    [Display(Name = "Meal / entry type")]
     [StringLength(2000)]
     public string? MealType { get; init; }
 
     [JsonPropertyName("effectiveFrom")]
-    [Display(Name = "Effective from")]
+    [Display(Name = "Date")]
     public DateTimeOffset? EffectiveFrom { get; init; }
 
     [JsonPropertyName("status")]

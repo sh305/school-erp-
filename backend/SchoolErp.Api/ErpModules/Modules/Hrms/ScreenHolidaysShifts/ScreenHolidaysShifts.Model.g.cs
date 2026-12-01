@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Holidays & shifts screen.</summary>
+/// <summary>Typed fields for the Staff holidays & shifts screen.</summary>
 public sealed class ScreenHolidaysShiftsModel : ErpScreenModel
 {
     [JsonPropertyName("name")]
@@ -17,12 +17,12 @@ public sealed class ScreenHolidaysShiftsModel : ErpScreenModel
     public DateTimeOffset? Date { get; init; }
 
     [JsonPropertyName("startTime")]
-    [Display(Name = "Start time")]
+    [Display(Name = "Shift start")]
     [StringLength(2000)]
     public string? StartTime { get; init; }
 
     [JsonPropertyName("endTime")]
-    [Display(Name = "End time")]
+    [Display(Name = "Shift end")]
     [StringLength(2000)]
     public string? EndTime { get; init; }
 

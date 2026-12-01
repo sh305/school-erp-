@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Recorded lessons screen.</summary>
+/// <summary>Typed fields for the Recorded lessons (Video) screen.</summary>
 public sealed class ScreenRecordedLessonsModel : ErpScreenModel
 {
     [JsonPropertyName("title")]
@@ -13,7 +13,7 @@ public sealed class ScreenRecordedLessonsModel : ErpScreenModel
     public string? Title { get; init; }
 
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
     [Required]
     public string? Grade { get; init; }
@@ -21,6 +21,7 @@ public sealed class ScreenRecordedLessonsModel : ErpScreenModel
     [JsonPropertyName("section")]
     [Display(Name = "Section")]
     [StringLength(2000)]
+    [Required]
     public string? Section { get; init; }
 
     [JsonPropertyName("subject")]

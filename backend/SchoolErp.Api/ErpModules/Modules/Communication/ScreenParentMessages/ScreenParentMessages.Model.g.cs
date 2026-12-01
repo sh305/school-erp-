@@ -3,7 +3,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Parent–teacher communication screen.</summary>
+/// <summary>Typed fields for the Parent–teacher messages screen.</summary>
 public sealed class ScreenParentMessagesModel : ErpScreenModel
 {
     [JsonPropertyName("studentName")]

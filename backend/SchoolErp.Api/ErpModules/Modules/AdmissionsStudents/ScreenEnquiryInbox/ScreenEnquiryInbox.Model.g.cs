@@ -3,11 +3,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 
-/// <summary>Typed fields for the Enquiry inbox screen.</summary>
+/// <summary>Typed fields for the Admission enquiries screen.</summary>
 public sealed class ScreenEnquiryInboxModel : ErpScreenModel
 {
     [JsonPropertyName("parentName")]
-    [Display(Name = "Parent / guardian")]
+    [Display(Name = "Parent / guardian name")]
     [StringLength(2000)]
     [Required]
     public string? ParentName { get; init; }
@@ -18,20 +18,26 @@ public sealed class ScreenEnquiryInboxModel : ErpScreenModel
     [Required]
     public string? StudentName { get; init; }
 
+    [JsonPropertyName("phone")]
+    [Display(Name = "Phone number")]
+    [StringLength(2000)]
+    [Required]
+    public string? Phone { get; init; }
+
     [JsonPropertyName("email")]
     [Display(Name = "Email")]
     [StringLength(2000)]
     public string? Email { get; init; }
 
-    [JsonPropertyName("phone")]
-    [Display(Name = "Phone")]
-    [StringLength(2000)]
-    public string? Phone { get; init; }
-
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade applying for")]
+    [Display(Name = "Class applying for")]
     [StringLength(2000)]
     public string? Grade { get; init; }
+
+    [JsonPropertyName("branch")]
+    [Display(Name = "Branch / campus")]
+    [StringLength(2000)]
+    public string? Branch { get; init; }
 
     [JsonPropertyName("status")]
     [Display(Name = "Status")]

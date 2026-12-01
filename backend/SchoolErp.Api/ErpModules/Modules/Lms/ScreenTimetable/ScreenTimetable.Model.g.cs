@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 public sealed class ScreenTimetableModel : ErpScreenModel
 {
     [JsonPropertyName("grade")]
-    [Display(Name = "Grade")]
+    [Display(Name = "Class / grade")]
     [StringLength(2000)]
     [Required]
     public string? Grade { get; init; }
