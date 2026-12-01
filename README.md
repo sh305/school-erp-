@@ -7,8 +7,8 @@ This workspace contains a React/Vite school website and ERP, an ASP.NET Core 10 
 Configure MongoDB and a private bootstrap administrator password with .NET user-secrets:
 
 ```powershell
-dotnet user-secrets set "Mongo:ConnectionString" "mongodb+srv://<db-user>:<db-password>@<cluster-host>/school_erp?retryWrites=true&w=majority" --project backend\SchoolErp.Api
-dotnet user-secrets set "Mongo:DatabaseName" "school_erp" --project backend\SchoolErp.Api
+dotnet user-secrets set "Mongo:ConnectionString" "mongodb+srv://<db-user>:<db-password>@<cluster-host>/school_erp_prod?retryWrites=true&w=majority" --project backend\SchoolErp.Api
+dotnet user-secrets set "Mongo:DatabaseName" "school_erp_prod" --project backend\SchoolErp.Api
 dotnet user-secrets set "BootstrapAdmin:Username" "super_admin" --project backend\SchoolErp.Api
 dotnet user-secrets set "BootstrapAdmin:Password" "<private-password-of-at-least-12-characters>" --project backend\SchoolErp.Api
 dotnet run --project backend\SchoolErp.Api
@@ -29,6 +29,7 @@ The public GitHub repository intentionally contains no working password or Mongo
 
 - `POST /api/auth/login` issues a 12-hour opaque bearer token; `GET /api/auth/me` and `POST /api/auth/logout` inspect/revoke it.
 - Accounts and revocable token hashes are persisted in MongoDB. Passwords are stored as PBKDF2-SHA256 hashes.
+- Each of the 154 ERP sidebar screens has a distinct API route, service interface, service implementation, and typed field model. Field contracts are generated from `src/erpModules.js`; run `npm run generate:erp-contracts` after changing screen fields. Records continue to use the shared `erpRecords` collection and are partitioned by `moduleId`.
 - All API routes require authentication by default. School administrators (SuperAdmin/Principal) can provision accounts, configure the school, and review HRMS submissions.
 - Student and teacher accounts require an assigned grade and section. LMS records and lesson videos are filtered to that scope.
 - `backend/SchoolErp.Api/Hrms.http` contains example authenticated HRMS requests.
@@ -41,8 +42,8 @@ The LMS stores videos in MongoDB GridFS. Teachers can upload class videos; stude
 
 The root `Dockerfile` builds the Vite website and ASP.NET API into one Render web service. The website and API then share an origin.
 
-1. Push this repository to your GitHub repository and create a Render Blueprint from `render.yaml`.
-2. In Render's private environment settings, provide `Mongo__ConnectionString` (Atlas URI) and `BootstrapAdmin__Password` (unique, strong, at least 12 characters). The blueprint sets the bootstrap username to `super_admin`.
+1. For a Blueprint deployment, create a Render Blueprint from `render.yaml`. For a manual deployment, choose **New → Web Service**, connect this repository's `main` branch, select **Docker**, and leave Root Directory blank.
+2. In Render's private environment settings, set `Mongo__ConnectionString` to the Atlas URI for `school_erp_prod`, set `Mongo__DatabaseName` to `school_erp_prod`, and set `BootstrapAdmin__Password` to a unique, strong password of at least 12 characters with letters and digits. Set `BootstrapAdmin__Username` to `super_admin`.
 3. Use a MongoDB Atlas database user with only the permissions needed for this database. Never commit the URI or paste it into source files.
 4. Wait for `/api/health` to report `ok`. Sign in with `super_admin` and the private password you configured.
 5. To connect a native mobile build, set `EXPO_PUBLIC_API_URL` to the Render service's HTTPS URL and rebuild the app. A Google Maps key is optional for API operation; the map screen requires a key restricted to the mobile app identifiers and Maps SDKs.

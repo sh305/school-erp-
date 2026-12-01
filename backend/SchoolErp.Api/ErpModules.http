@@ -1,0 +1,57 @@
+@baseUrl = http://localhost:5001
+@adminPassword = replace-with-your-private-password
+@accessToken = replace-with-a-token-from-login
+@recordId = replace-with-an-object-id
+
+### Sign in
+POST {{baseUrl}}/api/auth/login
+Content-Type: application/json
+
+{
+  "username": "super_admin",
+  "password": "{{adminPassword}}"
+}
+
+### List student-directory records
+GET {{baseUrl}}/api/erp/student-directory/records
+Authorization: Bearer {{accessToken}}
+
+### Create a student-directory record
+POST {{baseUrl}}/api/erp/student-directory/records
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "title": "Student Example",
+  "status": "Active",
+  "fields": {
+    "studentNumber": "STU-1001",
+    "fullName": "Student Example",
+    "grade": "Grade 1",
+    "section": "A",
+    "guardian": "Parent Example",
+    "status": "Active"
+  }
+}
+
+### Update a student-directory record
+PUT {{baseUrl}}/api/erp/student-directory/records/{{recordId}}
+Authorization: Bearer {{accessToken}}
+Content-Type: application/json
+
+{
+  "title": "Student Example",
+  "status": "Active",
+  "fields": {
+    "studentNumber": "STU-1001",
+    "fullName": "Student Example",
+    "grade": "Grade 1",
+    "section": "A",
+    "guardian": "Parent Example",
+    "status": "Active"
+  }
+}
+
+### Delete a student-directory record
+DELETE {{baseUrl}}/api/erp/student-directory/records/{{recordId}}
+Authorization: Bearer {{accessToken}}

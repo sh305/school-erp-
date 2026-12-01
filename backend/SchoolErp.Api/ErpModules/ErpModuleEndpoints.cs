@@ -1,0 +1,166 @@
+using System.Security.Claims;
+using MongoDB.Bson;
+
+public static class ErpModuleEndpoints
+{
+    public static void MapErpModuleEndpoints(this WebApplication app)
+    {
+        foreach (var screen in ErpScreenCatalog.GetScreens())
+        {
+            var serviceType = screen.ServiceType;
+            var moduleId = screen.ModuleId;
+            var route = $"/api/erp/{moduleId}/records";
+
+            app.MapGet(route, async Task<IResult> (
+                ClaimsPrincipal user,
+                IServiceProvider services,
+                CancellationToken cancellationToken) =>
+            {
+                if (!ErpRecordAuthorization.CanReadModule(user, moduleId))
+                {
+                    return Results.Forbid();
+                }
+
+                var service = (IErpScreenService)services.GetRequiredService(serviceType);
+                var records = (await service.GetRecordsAsync(cancellationToken)).ToList();
+                if (!ErpRecordAuthorization.IsSchoolAdministrator(user) &&
+                    (user.IsInRole("Student") || user.IsInRole("Teacher")))
+                {
+                    var grade = user.FindFirstValue("grade");
+                    var section = user.FindFirstValue("section");
+                    records = records.Where(record =>
+                        ErpRecordAuthorization.FieldMatches(record, "grade", grade) &&
+                        ErpRecordAuthorization.FieldMatches(record, "section", section)).ToList();
+                }
+
+                if (user.IsInRole("Student") && moduleId == "lms-quizzes")
+                {
+                    foreach (var record in records)
+                    {
+                        var answerKey = record.Fields.Keys.FirstOrDefault(
+                            key => key.Equals("correctOption", StringComparison.OrdinalIgnoreCase));
+                        if (answerKey is not null)
+                        {
+                            record.Fields.Remove(answerKey);
+                        }
+                    }
+                }
+
+                return Results.Ok(records);
+            })
+            .WithName($"GetErpScreen_{moduleId}_Records")
+            .WithSummary($"List records for the {moduleId} screen")
+            .WithDescription($"Returns persisted records for the {moduleId} screen, subject to the caller's school role and class scope.")
+            .Produces<IReadOnlyList<ErpRecord>>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status403Forbidden);
+
+            app.MapPost(route, async Task<IResult> (
+                SaveErpRecordRequest request,
+                ClaimsPrincipal user,
+                IServiceProvider services,
+                CancellationToken cancellationToken) =>
+            {
+                if (!ErpRecordAuthorization.CanManageLmsModule(user, moduleId))
+                {
+                    return Results.Forbid();
+                }
+
+                var service = (IErpScreenService)services.GetRequiredService(serviceType);
+                var result = await service.CreateAsync(request, user, cancellationToken);
+                if (result.Status != ErpScreenMutationStatus.Succeeded)
+                {
+                    return ToErrorResult(result);
+                }
+
+                var record = result.Record ??
+                    throw new InvalidOperationException("The ERP screen service returned a successful create without a record.");
+                return Results.Created($"{route}/{record.Id}", record);
+            })
+            .WithName($"CreateErpScreen_{moduleId}_Record")
+            .WithSummary($"Create a record for the {moduleId} screen")
+            .WithDescription($"Validates the {moduleId} screen's typed fields before saving the record.")
+            .Produces<ErpRecord>(StatusCodes.Status201Created)
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden);
+
+            app.MapPut($"{route}/{{id}}", async Task<IResult> (
+                string id,
+                SaveErpRecordRequest request,
+                ClaimsPrincipal user,
+                IServiceProvider services,
+                CancellationToken cancellationToken) =>
+            {
+                if (!ErpRecordAuthorization.CanManageLmsModule(user, moduleId))
+                {
+                    return Results.Forbid();
+                }
+
+                if (!ObjectId.TryParse(id, out _))
+                {
+                    return Results.BadRequest(new { message = "A valid record ID is required." });
+                }
+
+                var service = (IErpScreenService)services.GetRequiredService(serviceType);
+                var result = await service.UpdateAsync(id, request, user, cancellationToken);
+                if (result.Status != ErpScreenMutationStatus.Succeeded)
+                {
+                    return ToErrorResult(result);
+                }
+
+                var record = result.Record ??
+                    throw new InvalidOperationException("The ERP screen service returned a successful update without a record.");
+                return Results.Ok(record);
+            })
+            .WithName($"UpdateErpScreen_{moduleId}_Record")
+            .WithSummary($"Update a record for the {moduleId} screen")
+            .WithDescription($"Validates typed fields and updates only a record belonging to the {moduleId} screen.")
+            .Produces<ErpRecord>(StatusCodes.Status200OK)
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status404NotFound);
+
+            app.MapDelete($"{route}/{{id}}", async Task<IResult> (
+                string id,
+                ClaimsPrincipal user,
+                IServiceProvider services,
+                CancellationToken cancellationToken) =>
+            {
+                if (!ErpRecordAuthorization.CanManageLmsModule(user, moduleId))
+                {
+                    return Results.Forbid();
+                }
+
+                if (!ObjectId.TryParse(id, out _))
+                {
+                    return Results.BadRequest(new { message = "A valid record ID is required." });
+                }
+
+                var service = (IErpScreenService)services.GetRequiredService(serviceType);
+                var result = await service.DeleteAsync(id, user, cancellationToken);
+                if (result.Status != ErpScreenMutationStatus.Succeeded)
+                {
+                    return ToErrorResult(result);
+                }
+
+                return Results.NoContent();
+            })
+            .WithName($"DeleteErpScreen_{moduleId}_Record")
+            .WithSummary($"Delete a record for the {moduleId} screen")
+            .WithDescription($"Deletes only a record belonging to the {moduleId} screen.")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden)
+            .Produces(StatusCodes.Status404NotFound);
+        }
+    }
+
+    private static IResult ToErrorResult(ErpScreenMutationResult result) =>
+        result.Status switch
+        {
+            ErpScreenMutationStatus.Invalid =>
+                Results.BadRequest(new { message = result.Error ?? "The record is invalid." }),
+            ErpScreenMutationStatus.NotFound => Results.NotFound(new { message = "Record not found." }),
+            ErpScreenMutationStatus.Forbidden => Results.Forbid(),
+            _ => throw new InvalidOperationException("A successful result cannot be mapped as an API error.")
+        };
+}

@@ -26,6 +26,7 @@ builder.Services.AddAuthorization(options =>
 });
 builder.Services.AddScoped<IAccountService, AccountService>();
 builder.Services.AddScoped<IHrmsService, HrmsService>();
+builder.Services.AddErpScreenServices();
 builder.Services.AddOpenApi();
 builder.Services.AddProblemDetails();
 
@@ -78,6 +79,7 @@ app.MapGet("/api/health", () => Results.Ok(new { status = "ok", service = "Schoo
 app.MapAuthEndpoints();
 app.MapHrmsEndpoints();
 app.MapQuizEndpoints();
+app.MapErpModuleEndpoints();
 
 var bootstrapUsername = builder.Configuration["BootstrapAdmin:Username"];
 var bootstrapPassword = builder.Configuration["BootstrapAdmin:Password"];
@@ -164,161 +166,6 @@ app.MapGet("/api/students", async (string? search, ClaimsPrincipal user, IMongoD
         : Builders<Student>.Filter.Regex(student => student.FullName, new BsonRegularExpression(search.Trim(), "i"));
     var students = await collection.Find(filter).Limit(100).ToListAsync(cancellationToken);
     return Results.Ok(students);
-});
-
-app.MapGet("/api/erp/{moduleId}/records", async (string moduleId, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
-{
-    if (!IsValidModuleId(moduleId))
-    {
-        return Results.BadRequest(new { message = "A valid module ID is required." });
-    }
-
-    var isAdministrator = IsSchoolAdministrator(user);
-    var role = user.FindFirstValue(ClaimTypes.Role);
-    if (!isAdministrator &&
-        (role is not ("Teacher" or "Student") || !moduleId.StartsWith("lms-", StringComparison.Ordinal)))
-    {
-        return Results.Forbid();
-    }
-
-    var filter = Builders<ErpRecord>.Filter.Eq(record => record.ModuleId, moduleId);
-    var records = await database.GetCollection<ErpRecord>("erpRecords")
-        .Find(filter)
-        .SortByDescending(record => record.UpdatedAtUtc)
-        .Limit(200)
-        .ToListAsync(cancellationToken);
-
-    if ((role is "Student" or "Teacher") && !isAdministrator)
-    {
-        var grade = user.FindFirstValue("grade");
-        var section = user.FindFirstValue("section");
-        records = records.Where(record =>
-            FieldMatches(record, "grade", grade) &&
-            FieldMatches(record, "section", section)).ToList();
-    }
-    if (role == "Student" && moduleId == "lms-quizzes")
-    {
-        foreach (var record in records)
-        {
-            var answerKey = record.Fields.Keys.FirstOrDefault(
-                key => key.Equals("correctOption", StringComparison.OrdinalIgnoreCase));
-            if (answerKey is not null)
-            {
-                record.Fields.Remove(answerKey);
-            }
-        }
-    }
-
-    return Results.Ok(records);
-});
-
-app.MapPost("/api/erp/{moduleId}/records", async (string moduleId, SaveErpRecordRequest request, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
-{
-    if (!CanManageLmsRecords(user, moduleId))
-    {
-        return Results.Forbid();
-    }
-
-    if (!IsValidModuleId(moduleId) || !IsValidRecord(request.Title, request.Fields))
-    {
-        return Results.BadRequest(new { message = "Provide a title and no more than 30 fields (each up to 2,000 characters)." });
-    }
-
-    var record = new ErpRecord
-    {
-        ModuleId = moduleId,
-        Title = request.Title.Trim(),
-        Status = NormalizeStatus(request.Status),
-        Fields = NormalizeFields(request.Fields),
-        CreatedAtUtc = DateTime.UtcNow,
-        UpdatedAtUtc = DateTime.UtcNow
-    };
-    if (!CanManageRecordForClass(user, record))
-    {
-        return Results.Forbid();
-    }
-
-    await database.GetCollection<ErpRecord>("erpRecords")
-        .InsertOneAsync(record, cancellationToken: cancellationToken);
-
-    return Results.Created($"/api/erp/{moduleId}/records/{record.Id}", record);
-});
-
-app.MapPut("/api/erp/{moduleId}/records/{id}", async (string moduleId, string id, SaveErpRecordRequest request, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
-{
-    if (!CanManageLmsRecords(user, moduleId))
-    {
-        return Results.Forbid();
-    }
-
-    if (!IsValidModuleId(moduleId) || !ObjectId.TryParse(id, out _) || !IsValidRecord(request.Title, request.Fields))
-    {
-        return Results.BadRequest(new { message = "Provide a valid record ID, title, and up to 30 fields (each up to 2,000 characters)." });
-    }
-
-    var records = database.GetCollection<ErpRecord>("erpRecords");
-    var filter = Builders<ErpRecord>.Filter.And(
-        Builders<ErpRecord>.Filter.Eq(record => record.Id, id),
-        Builders<ErpRecord>.Filter.Eq(record => record.ModuleId, moduleId));
-    var existing = await records.Find(filter).FirstOrDefaultAsync(cancellationToken);
-    if (existing is null)
-    {
-        return Results.NotFound(new { message = "Record not found." });
-    }
-
-    if (!CanManageRecordForClass(user, existing))
-    {
-        return Results.Forbid();
-    }
-
-    var updatedRecord = new ErpRecord
-    {
-        Id = existing.Id,
-        ModuleId = existing.ModuleId,
-        Title = request.Title.Trim(),
-        Status = NormalizeStatus(request.Status),
-        Fields = NormalizeFields(request.Fields),
-        CreatedAtUtc = existing.CreatedAtUtc,
-        UpdatedAtUtc = DateTime.UtcNow
-    };
-    if (!CanManageRecordForClass(user, updatedRecord))
-    {
-        return Results.Forbid();
-    }
-
-    await records.ReplaceOneAsync(filter, updatedRecord, cancellationToken: cancellationToken);
-
-    return Results.Ok(updatedRecord);
-});
-
-app.MapDelete("/api/erp/{moduleId}/records/{id}", async (string moduleId, string id, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
-{
-    if (!CanManageLmsRecords(user, moduleId))
-    {
-        return Results.Forbid();
-    }
-
-    if (!IsValidModuleId(moduleId) || !ObjectId.TryParse(id, out _))
-    {
-        return Results.BadRequest(new { message = "A valid module ID and record ID are required." });
-    }
-
-    var filter = Builders<ErpRecord>.Filter.And(
-        Builders<ErpRecord>.Filter.Eq(record => record.Id, id),
-        Builders<ErpRecord>.Filter.Eq(record => record.ModuleId, moduleId));
-    var records = database.GetCollection<ErpRecord>("erpRecords");
-    var existing = await records.Find(filter).FirstOrDefaultAsync(cancellationToken);
-    if (existing is null)
-    {
-        return Results.NotFound();
-    }
-    if (!CanManageRecordForClass(user, existing))
-    {
-        return Results.Forbid();
-    }
-    var result = await records.DeleteOneAsync(filter, cancellationToken);
-
-    return result.DeletedCount == 0 ? Results.NotFound() : Results.NoContent();
 });
 
 app.MapGet("/api/lms/timetables", async (string academicYear, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
@@ -608,42 +455,8 @@ if (webRootPath is not null && File.Exists(Path.Combine(webRootPath, "index.html
 
 app.Run();
 
-static bool IsValidModuleId(string moduleId) =>
-    !string.IsNullOrWhiteSpace(moduleId) &&
-    moduleId.Length <= 80 &&
-    moduleId.All(character => char.IsAsciiLetterOrDigit(character) || character == '-');
-
 static bool IsSchoolAdministrator(ClaimsPrincipal user) =>
     user.IsInRole("SuperAdmin") || user.IsInRole("Principal");
-
-static bool CanManageLmsRecords(ClaimsPrincipal user, string moduleId) =>
-    IsSchoolAdministrator(user) ||
-    (user.IsInRole("Teacher") &&
-     moduleId.StartsWith("lms-", StringComparison.Ordinal) &&
-     moduleId is "lms-notes" or "lms-homework" or "lms-papers" or "lms-quizzes");
-
-static bool CanManageRecordForClass(ClaimsPrincipal user, ErpRecord record) =>
-    IsSchoolAdministrator(user) ||
-    (user.IsInRole("Teacher") &&
-     FieldMatches(record, "grade", user.FindFirstValue("grade")) &&
-     FieldMatches(record, "section", user.FindFirstValue("section")));
-
-static bool FieldMatches(ErpRecord record, string name, string? expected) =>
-    !string.IsNullOrWhiteSpace(expected) &&
-    record.Fields.TryGetValue(name, out var value) &&
-    string.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
-
-static bool IsValidRecord(string title, Dictionary<string, string>? fields) =>
-    !string.IsNullOrWhiteSpace(title) &&
-    title.Trim().Length <= 150 &&
-    fields is { Count: <= 30 } &&
-    fields.All(field => field.Key.Length <= 80 && field.Value.Length <= 2000);
-
-static Dictionary<string, string> NormalizeFields(Dictionary<string, string> fields) =>
-    fields.ToDictionary(field => field.Key.Trim(), field => field.Value.Trim(), StringComparer.OrdinalIgnoreCase);
-
-static string NormalizeStatus(string? status) =>
-    string.IsNullOrWhiteSpace(status) ? "Active" : status.Trim()[..Math.Min(status.Trim().Length, 40)];
 
 static TimetableGenerationResult GenerateTimetable(
     GenerateTimetableRequest request,
@@ -988,7 +801,7 @@ static string GetVideoContentType(string extension) => extension switch
 public sealed class MongoSettings
 {
     public string ConnectionString { get; set; } = string.Empty;
-    public string DatabaseName { get; set; } = "school_erp";
+    public string DatabaseName { get; set; } = "school_erp_prod";
 }
 
 public sealed class AdmissionEnquiry
@@ -1017,22 +830,8 @@ public sealed class Student
     public DateTime CreatedAtUtc { get; set; }
 }
 
-public sealed class ErpRecord
-{
-    [BsonId]
-    [BsonRepresentation(BsonType.ObjectId)]
-    public string? Id { get; set; }
-    public required string ModuleId { get; set; }
-    public required string Title { get; set; }
-    public required string Status { get; set; }
-    public required Dictionary<string, string> Fields { get; set; }
-    public DateTime CreatedAtUtc { get; set; }
-    public DateTime UpdatedAtUtc { get; set; }
-}
-
 public sealed record AdmissionEnquiryRequest(string ParentName, string StudentName, string Email, string Phone, string Grade);
 public sealed record CreateStudentRequest(string FullName, string StudentNumber, string Grade, string Section);
-public sealed record SaveErpRecordRequest(string Title, string? Status, Dictionary<string, string> Fields);
 public sealed record GenerateTimetableRequest(
     string AcademicYear,
     string[] SchoolDays,

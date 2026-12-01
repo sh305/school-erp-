@@ -12,7 +12,7 @@ services:
       - key: Mongo__ConnectionString
         sync: false
       - key: Mongo__DatabaseName
-        value: school_erp
+        value: school_erp_prod
       - key: BootstrapAdmin__Username
         value: super_admin
       - key: BootstrapAdmin__Password
