@@ -29,7 +29,7 @@ The public GitHub repository intentionally contains no working password or Mongo
 
 - `POST /api/auth/login` issues a 12-hour opaque bearer token; `GET /api/auth/me` and `POST /api/auth/logout` inspect/revoke it.
 - Accounts and revocable token hashes are persisted in MongoDB. Passwords are stored as PBKDF2-SHA256 hashes.
-- Each of the 154 ERP sidebar screens has a distinct API route, service interface, service implementation, and typed field model. Field contracts are generated from `src/erpModules.js`; run `npm run generate:erp-contracts` after changing screen fields. Records continue to use the shared `erpRecords` collection and are partitioned by `moduleId`.
+- Each of the 154 ERP sidebar screens has a distinct API route, service interface, service implementation, and typed field model. Screen code is grouped under `backend/SchoolErp.Api/ErpModules/Modules/<Module>/<Screen>/`, with separate `*.Endpoints.g.cs`, `I*Service.g.cs`, `*.Service.g.cs`, and `*.Model.g.cs` files. Shared persistence, validation, and endpoint behavior remain in the ERP module infrastructure. Contracts and endpoint registration are generated from `src/erpModules.js`; run `npm run generate:erp-contracts` after changing screen fields or menus. Records continue to use the shared `erpRecords` collection and are partitioned by `moduleId`.
 - All API routes require authentication by default. School administrators (SuperAdmin/Principal) can provision accounts, configure the school, and review HRMS submissions.
 - Student and teacher accounts require an assigned grade and section. LMS records and lesson videos are filtered to that scope.
 - `backend/SchoolErp.Api/Hrms.http` contains example authenticated HRMS requests.
