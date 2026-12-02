@@ -349,16 +349,73 @@ function hasDefaultRoleMenuAccess(role, menuId) {
   return false;
 }
 
+function getScreenPermissions(myPermissions, role, menuId) {
+  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) {
+    return { canView: true, canCreate: true, canEdit: true, canDelete: true, canExport: true, canApprove: true };
+  }
+  if (myPermissions?.hasCustomPermissions) {
+    const matches = (myPermissions.permissions || []).filter(
+      (entry) => entry.menuId === menuId || entry.permissionKey?.endsWith(`:${menuId}`),
+    );
+    if (!matches.length) {
+      return { canView: false, canCreate: false, canEdit: false, canDelete: false, canExport: false, canApprove: false };
+    }
+    return {
+      canView: matches.some((m) => m.canView),
+      canCreate: matches.some((m) => m.canCreate),
+      canEdit: matches.some((m) => m.canEdit),
+      canDelete: matches.some((m) => m.canDelete),
+      canExport: matches.some((m) => m.canExport),
+      canApprove: matches.some((m) => m.canApprove),
+    };
+  }
+  const allowedByDefault = hasDefaultRoleMenuAccess(role, menuId);
+  const readOnlyStudent = role === "Student";
+  return {
+    canView: allowedByDefault,
+    canCreate: allowedByDefault && !readOnlyStudent,
+    canEdit: allowedByDefault && !readOnlyStudent,
+    canDelete: allowedByDefault && !readOnlyStudent,
+    canExport: allowedByDefault && !readOnlyStudent,
+    canApprove: false,
+  };
+}
+
 function canViewErpMenu(myPermissions, role, menuId) {
   if (!menuId) return false;
   if (menuId === "dashboard") return true;
-  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
-  if (myPermissions?.hasCustomPermissions) {
-    return (myPermissions.permissions || []).some(
-      (entry) => entry.canView && (entry.menuId === menuId || entry.permissionKey?.endsWith(`:${menuId}`)),
-    );
-  }
-  return hasDefaultRoleMenuAccess(role, menuId);
+  return getScreenPermissions(myPermissions, role, menuId).canView;
+}
+
+function exportRowsToCsv(filename, headers, rows) {
+  const escapeCell = (val) => `"${String(val ?? "").replaceAll('"', '""')}"`;
+  const csv = [headers.map(escapeCell).join(","), ...rows.map((r) => r.map(escapeCell).join(","))].join("\r\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+function TablePaginationBar({ totalCount, shownCount, page, pageSize, onPageChange }) {
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const startRow = totalCount ? (currentPage - 1) * pageSize + 1 : 0;
+  const endRow = Math.min(startRow + shownCount - 1, totalCount);
+  return (
+    <div className="table-pagination">
+      <span>Showing <strong>{totalCount ? `${startRow}–${endRow}` : 0}</strong> of <strong>{totalCount}</strong> records</span>
+      <div className="pagination-controls">
+        <button type="button" disabled={currentPage <= 1} onClick={() => onPageChange(Math.max(1, currentPage - 1))}>Previous</button>
+        <span className="pagination-page-label">Page {currentPage} of {totalPages}</span>
+        <button type="button" disabled={currentPage >= totalPages} onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}>Next</button>
+      </div>
+    </div>
+  );
 }
 
 function filterErpNavigation(navigation, myPermissions, role) {
@@ -1187,6 +1244,8 @@ function ErpWorkspace({
             <ModulePage
               title={active}
               moduleId={moduleId}
+              account={account}
+              myPermissions={myPermissions}
               erpContext={erpContext}
               activeBranch={activeBranch}
               dynamicOptions={dynamicOptions}
@@ -1264,18 +1323,19 @@ function StudentTable({ students: rows, compact = false }) {
   );
 }
 
-function ModulePage({ title, moduleId, erpContext, activeBranch, dynamicOptions, onContextChanged }) {
+function ModulePage({ title, moduleId, account, myPermissions, erpContext, activeBranch, dynamicOptions, onContextChanged }) {
   const module = erpModuleByLabel[title];
+  const perms = getScreenPermissions(myPermissions, account?.role, module?.id || "");
   if (moduleId === "setup" && module) {
-    return <SetupPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+    return <SetupPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
   }
   if (moduleId === "user-management" && module?.id === "role-menu-permissions") return <RolePermissionsPage />;
-  if (moduleId === "user-management" && module?.id === "security-audit-logs") return <AuditLogsPage module={module} />;
+  if (moduleId === "user-management" && module?.id === "security-audit-logs") return <AuditLogsPage module={module} perms={perms} />;
   if (!module) {
     return <div className="panel module-error">This menu item does not have a configured module yet.</div>;
   }
   if (module.id === "employees") {
-    return <StaffProfilesPage activeBranch={activeBranch} onContextChanged={onContextChanged} />;
+    return <StaffProfilesPage activeBranch={activeBranch} branches={erpContext?.branches || []} perms={perms} onContextChanged={onContextChanged} />;
   }
   if (module.id === "hrms-verify-teachers") {
     return <VerifyTeachersPage onContextChanged={onContextChanged} />;
@@ -1291,15 +1351,15 @@ function ModulePage({ title, moduleId, erpContext, activeBranch, dynamicOptions,
   }
   if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage />;
   if (moduleId === "user-management" && module.id === "roles-permissions") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
   if (moduleId === "user-management" && module.id === "user-accounts") {
-    return <StaffProfilesPage mode="user" activeBranch={activeBranch} onContextChanged={onContextChanged} />;
+    return <StaffProfilesPage mode="user" activeBranch={activeBranch} branches={erpContext?.branches || []} perms={perms} onContextChanged={onContextChanged} />;
   }
   if (moduleId === "user-management" && module.id === "user-branch-access") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
-  return <ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+  return <ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
 }
 
 function resolveFieldOptions(field, dynamicOptions) {
@@ -1310,12 +1370,14 @@ function resolveFieldOptions(field, dynamicOptions) {
   return field.options;
 }
 
-function SetupPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
+function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChanged }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1338,6 +1400,7 @@ function SetupPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
     setFormOpen(false);
     setEditingId("");
     setSearch("");
+    setPage(1);
     setNotice("");
     loadRecords();
   }, [module.id, activeBranch]);
@@ -1412,13 +1475,31 @@ function SetupPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
   const visibleRecords = records.filter((record) =>
     `${record.title} ${Object.values(record.fields).join(" ")}`.toLowerCase().includes(search.toLowerCase()),
   );
+  const totalPages = Math.max(1, Math.ceil(visibleRecords.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pagedRecords = visibleRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const columns = module.fields.slice(0, 4);
 
   return (
     <>
       <div className="page-title-row setup-title-row">
         <div><p className="eyebrow">ERP CONFIGURATION · {module.label.toUpperCase()}</p><h1>{module.label}</h1><p className="welcome-subtitle">Configure organization, academics, and system-wide defaults for your school.</p></div>
-        <button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {module.label.toLowerCase()}</button>
+        <div className="welcome-actions">
+          {perms.canExport && visibleRecords.length > 0 && (
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={() => exportRowsToCsv(
+                `${module.id}.csv`,
+                [...module.fields.map((f) => f.label), "Updated"],
+                visibleRecords.map((r) => [...module.fields.map((f) => r.fields[f.name] ?? ""), r.updatedAtUtc || ""]),
+              )}
+            >
+              <Download size={14} /> Export CSV
+            </button>
+          )}
+          {perms.canCreate && <button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {module.label.toLowerCase()}</button>}
+        </div>
       </div>
       <div className="setup-context-bar"><span className="setup-context-icon"><Settings size={16} /></span><div><strong>Simple school setup</strong><small>Complete School & branches first, then Academic year & classes, then Holidays & defaults.</small></div><span className="setup-record-count">{records.length} saved</span><button className="icon-button" onClick={loadRecords} aria-label="Refresh setup records"><RefreshCw size={15} /></button></div>
       {error && <div className="module-error" role="alert">{error}</div>}
@@ -1427,23 +1508,23 @@ function SetupPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
         <form className="panel erp-record-form setup-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE CONFIGURATION" : "NEW CONFIGURATION"}</p><h2>{editingId ? `Edit ${module.label.toLowerCase()}` : module.label}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
           <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
-          {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Selected image filenames are saved with this configuration; file storage is not connected yet.</p>}
+          {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Uploaded school logo is stored securely in MongoDB GridFS.</p>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
         </form>
       )}
       <div className="panel table-panel setup-records-panel">
-        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Configurations <span>{records.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => setSearch(event.target.value)} /></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Configurations <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
         <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
-          {visibleRecords.map((record) => {
+          {pagedRecords.map((record) => {
             const lockedRole = module.id === "roles-permissions"
               && (record.fields.isSystemRole === "true" || record.fields.roleCode === "SUPER_ADM");
-            return <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td>{lockedRole ? <span className="rbac-lock-badge"><ShieldCheck size={13} /> Locked</span> : <div className="record-row-actions"><button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div>}</td></tr>;
+            return <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{field.type === "file" && record.fields[field.name]?.startsWith("/api/setup/files/") ? <img src={`${API_BASE_URL}${record.fields[field.name]}`} alt={field.label} className="setup-logo-thumb" /> : index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td>{lockedRole ? <span className="rbac-lock-badge"><ShieldCheck size={13} /> Locked</span> : <div className="record-row-actions">{perms.canEdit && <button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button>}{perms.canDelete && <button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button>}</div>}</td></tr>;
           })}
           {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No configurations match your search." : "No configurations yet. Add the first one to get started."}</td></tr>}
           {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading setup configurations…</td></tr>}
         </tbody></table></div>
-        <div className="table-pagination"><span>Showing <strong>{visibleRecords.length}</strong> of <strong>{records.length}</strong> configurations</span><div><button className="pagination-active">1</button></div></div>
+        <TablePaginationBar totalCount={visibleRecords.length} shownCount={pagedRecords.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
       </div>
     </>
   );
@@ -1451,11 +1532,41 @@ function SetupPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
 
 function SetupField({ field, optionsOverride, value, onChange }) {
   const options = optionsOverride ?? field.options;
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
   if (field.type === "toggle") {
     return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => onChange(value === "true" ? "false" : "true")}><i /></button></label>;
   }
   if (field.type === "file") {
-    return <label className="setup-file-field">{field.label}<input type="file" accept="image/png,image/svg+xml,image/jpeg" onChange={(event) => onChange(event.target.files?.[0]?.name ?? "")} /><small>{value || "PNG, SVG or JPG image"}</small></label>;
+    const uploadLogo = async (event) => {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      setUploading(true);
+      setUploadError("");
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+        const res = await readApiResponse(await apiFetch("/api/setup/files", { method: "POST", body: formData }));
+        onChange(res.url || "");
+      } catch (err) {
+        setUploadError(err.message);
+      } finally {
+        setUploading(false);
+      }
+    };
+    return (
+      <div className="upload-field-stack">
+        <label className="setup-file-field">
+          {field.label}
+          <input type="file" accept="image/png,image/svg+xml,image/jpeg" onChange={uploadLogo} />
+          <small>{uploading ? "Uploading logo..." : value || "PNG, SVG or JPG image (up to 5 MB)"}</small>
+        </label>
+        {uploadError && <small className="form-error">{uploadError}</small>}
+        {value?.startsWith("/api/setup/files/") && (
+          <img src={`${API_BASE_URL}${value}`} alt={field.label} className="setup-logo-preview" />
+        )}
+      </div>
+    );
   }
   if (options) {
     const selected = field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "");
@@ -1715,14 +1826,27 @@ function RolePermissionsPage() {
   );
 }
 
-function AuditLogsPage({ module }) {
+function AuditLogsPage({ module, perms }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [userFilter, setUserFilter] = useState("");
   const [eventFilter, setEventFilter] = useState("");
   const [dateFilter, setDateFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [reload, setReload] = useState(0);
+  const eventTypes = [
+    "User Login",
+    "Failed Login",
+    "Password View",
+    "User Created",
+    "User Updated",
+    "Deactivate / Activate",
+    "Profile Review",
+    "Permission Change",
+    "Branch Mapping",
+  ];
 
   useEffect(() => {
     let active = true;
@@ -1740,23 +1864,60 @@ function AuditLogsPage({ module }) {
       && (!eventFilter || fields.eventType === eventFilter)
       && (!dateFilter || (fields.timestamp ?? "").startsWith(dateFilter));
   });
+  const totalPages = Math.max(1, Math.ceil(visibleRecords.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pagedRecords = visibleRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <>
-      <div className="page-title-row"><div><p className="eyebrow">USER & ACCESS MANAGEMENT · SECURITY</p><h1>Login History & Audit Logs</h1><p className="welcome-subtitle">Review login activity and role, permission, and branch access changes.</p></div><button className="button button-outline" onClick={() => setReload((current) => current + 1)}><RefreshCw size={14} /> Refresh</button></div>
-      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Read-only security history</strong><span>Audit event capture is not connected yet. This view only displays records written by a future backend audit service.</span></div></div>
+      <div className="page-title-row">
+        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · SECURITY</p><h1>Login History & Audit Logs</h1><p className="welcome-subtitle">Live audit history of logins, failed attempts, password reveals, account deactivations, approvals, and access changes.</p></div>
+        <div className="welcome-actions">
+          {perms?.canExport && visibleRecords.length > 0 && (
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={() => exportRowsToCsv(
+                "security-audit-logs.csv",
+                ["Timestamp", "User", "Action / Event", "Branch / IP", "Status", "Details"],
+                visibleRecords.map((r) => [r.fields.timestamp, r.fields.userName, r.fields.eventType || r.title, r.fields.branchIp, r.fields.status, r.fields.details]),
+              )}
+            >
+              <Download size={14} /> Export CSV
+            </button>
+          )}
+          <button className="button button-outline" onClick={() => setReload((current) => current + 1)}><RefreshCw size={14} /> Refresh</button>
+        </div>
+      </div>
+      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Live security audit trail active</strong><span>Server automatically records User Logins, Failed Logins, Password Reveals, Account Deactivations, Approvals, and Permission/Branch updates.</span></div></div>
       <section className="panel rbac-filter-panel audit-filter-panel">
-        <label>Filter user<input value={userFilter} onChange={(event) => setUserFilter(event.target.value)} placeholder="All users" /></label>
-        <label>Event type<select value={eventFilter} onChange={(event) => setEventFilter(event.target.value)}><option value="">All events</option><option>Login & Role Changes</option><option>User Login</option><option>Permission Change</option><option>Branch Mapping</option><option>Export</option><option>Failed Login</option></select></label>
-        <label>Date<input type="date" value={dateFilter} onChange={(event) => setDateFilter(event.target.value)} /></label>
+        <label>Filter user<input value={userFilter} onChange={(event) => { setUserFilter(event.target.value); setPage(1); }} placeholder="All users" /></label>
+        <label>
+          Event type
+          <Autocomplete
+            options={["All events", ...eventTypes]}
+            value={eventFilter || "All events"}
+            disableClearable
+            onChange={(_, nextValue) => { setEventFilter(nextValue === "All events" ? "" : (nextValue || "")); setPage(1); }}
+            renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select event" />}
+          />
+        </label>
+        <label>Date<input type="date" value={dateFilter} onChange={(event) => { setDateFilter(event.target.value); setPage(1); }} /></label>
       </section>
       {error && <div className="module-error" role="alert">{error}</div>}
-      <div className="panel table-panel rbac-audit-panel"><div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Security events <span>{visibleRecords.length}</span></button></div></div>
-        <div className="table-scroll"><table><thead><tr><th>TIMESTAMP</th><th>USER</th><th>ACTION / EVENT</th><th>BRANCH / IP</th><th>STATUS</th></tr></thead><tbody>
-          {visibleRecords.map((record) => <tr key={record.id}><td>{record.fields.timestamp || "—"}</td><td>{record.fields.userName || "—"}</td><td>{record.fields.eventType || record.title}</td><td>{record.fields.branchIp || "—"}</td><td>{record.fields.status || "—"}</td></tr>)}
-          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan="5">No audit events have been recorded.</td></tr>}
-          {loading && <tr><td className="empty-row" colSpan="5">Loading audit events...</td></tr>}
+      <div className="panel table-panel rbac-audit-panel">
+        <div className="table-toolbar">
+          <div className="table-tabs"><button className="table-tab-active">Security events <span>{visibleRecords.length}</span></button></div>
+          <div className="table-actions">
+            <label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label>
+          </div>
+        </div>
+        <div className="table-scroll"><table><thead><tr><th>TIMESTAMP</th><th>USER</th><th>ACTION / EVENT</th><th>BRANCH / IP</th><th>STATUS</th><th>DETAILS</th></tr></thead><tbody>
+          {pagedRecords.map((record) => <tr key={record.id}><td>{record.fields.timestamp || "—"}</td><td><strong>{record.fields.userName || "—"}</strong></td><td>{record.fields.eventType || record.title}</td><td>{record.fields.branchIp || "—"}</td><td>{record.fields.status || "—"}</td><td>{record.fields.details || "—"}</td></tr>)}
+          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan="6">No audit events have been recorded matching these filters.</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan="6">Loading audit events...</td></tr>}
         </tbody></table></div>
+        <TablePaginationBar totalCount={visibleRecords.length} shownCount={pagedRecords.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
       </div>
     </>
   );
@@ -1917,15 +2078,18 @@ function AutomaticTimetablePage() {
   );
 }
 
-function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChanged }) {
+function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onContextChanged }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
 
   async function loadRecords() {
     setLoading(true);
@@ -1944,6 +2108,8 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
     setFormOpen(false);
     setEditingId("");
     setSearch("");
+    setPage(1);
+    setNotice("");
     loadRecords();
   }, [module.id, activeBranch]);
 
@@ -1955,6 +2121,7 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
     }
     setFormValues(defaults);
     setError("");
+    setNotice("");
     setFormOpen(true);
   }
 
@@ -1962,6 +2129,7 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
     setEditingId(record.id);
     setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, record.fields[field.name] ?? ""])));
     setError("");
+    setNotice("");
     setFormOpen(true);
   }
 
@@ -1995,6 +2163,7 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
 
     setSaving(true);
     setError("");
+    setNotice("");
     try {
       const response = await apiFetch(
         editingId ? `/api/erp/${module.id}/records/${editingId}` : `/api/erp/${module.id}/records`,
@@ -2006,6 +2175,7 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
       );
       await readApiResponse(response);
       setFormOpen(false);
+      setNotice(`${module.label} saved successfully.`);
       await loadRecords();
       onContextChanged?.();
     } catch (requestError) {
@@ -2018,9 +2188,52 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
   async function deleteRecord(record) {
     if (!window.confirm(`Delete "${record.title}"? This cannot be undone.`)) return;
     setError("");
+    setNotice("");
     try {
       const response = await apiFetch(`/api/erp/${module.id}/records/${record.id}`, { method: "DELETE" });
       await readApiResponse(response);
+      setNotice(`${module.label} deleted.`);
+      await loadRecords();
+      onContextChanged?.();
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  async function convertEnquiryToStudent(record) {
+    setError("");
+    setNotice("");
+    const studentName = record.fields.studentName || record.title;
+    const studentNumber = `ADM-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`;
+    try {
+      await readApiResponse(await apiFetch("/api/erp/student-directory/records", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: studentName,
+          status: "Active",
+          fields: {
+            studentNumber,
+            fullName: studentName,
+            grade: record.fields.grade || "Grade 1",
+            section: "A",
+            guardian: record.fields.parentName || "",
+            phone: record.fields.phone || "",
+            branch: record.fields.branch || (activeBranch !== "ALL" ? activeBranch : ""),
+            status: "Active",
+          },
+        }),
+      }));
+      await readApiResponse(await apiFetch(`/api/erp/enquiry-inbox/records/${record.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: record.title,
+          status: "Completed",
+          fields: { ...record.fields, status: "Completed" },
+        }),
+      }));
+      setNotice(`${studentName} enrolled to Student Directory (${studentNumber}).`);
       await loadRecords();
       onContextChanged?.();
     } catch (requestError) {
@@ -2031,6 +2244,9 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
   const visibleRecords = records.filter((record) =>
     `${record.title} ${Object.values(record.fields).join(" ")}`.toLowerCase().includes(search.toLowerCase()),
   );
+  const totalPages = Math.max(1, Math.ceil(visibleRecords.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pagedRecords = visibleRecords.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const columns = module.fields.slice(0, 5);
   const recordNoun = {
     "roles-permissions": "role",
@@ -2040,9 +2256,28 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
 
   return (
     <>
-      <div className="page-title-row"><div><p className="eyebrow">SCHOOL ERP · {module.id.toUpperCase().replaceAll("-", " ")}</p><h1>{module.label}</h1><p className="welcome-subtitle">Manage {recordNoun} records {activeBranch && activeBranch !== "ALL" ? `for branch ${activeBranch}` : "across your school"}.</p></div><button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {recordNoun}</button></div>
+      <div className="page-title-row">
+        <div><p className="eyebrow">SCHOOL ERP · {module.id.toUpperCase().replaceAll("-", " ")}</p><h1>{module.label}</h1><p className="welcome-subtitle">Manage {recordNoun} records {activeBranch && activeBranch !== "ALL" ? `for branch ${activeBranch}` : "across your school"}.</p></div>
+        <div className="welcome-actions">
+          {perms?.canExport && visibleRecords.length > 0 && (
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={() => exportRowsToCsv(
+                `${module.id}.csv`,
+                [...module.fields.map((f) => f.label), "Updated"],
+                visibleRecords.map((r) => [...module.fields.map((f) => r.fields[f.name] ?? ""), r.updatedAtUtc || ""]),
+              )}
+            >
+              <Download size={14} /> Export CSV
+            </button>
+          )}
+          {perms?.canCreate && <button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {recordNoun}</button>}
+        </div>
+      </div>
       <div className="module-insight"><div className="module-insight-icon"><Sparkles size={18} /></div><div><strong>{records.length} saved record{records.length === 1 ? "" : "s"}</strong><span>{activeBranch && activeBranch !== "ALL" ? `Filtered to branch ${activeBranch} (plus shared records).` : "Showing records across all branches."}</span></div><button onClick={loadRecords} aria-label="Refresh records"><RefreshCw size={15} /></button></div>
       {error && !formOpen && <div className="module-error" role="alert">{error}</div>}
+      {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       {formOpen && (
         <form className="panel erp-record-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE RECORD" : "NEW RECORD"}</p><h2>{editingId ? `Edit ${recordNoun}` : `Add ${recordNoun}`}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
@@ -2052,13 +2287,13 @@ function ModuleRecordsPage({ module, activeBranch, dynamicOptions, onContextChan
         </form>
       )}
       <div className="panel table-panel">
-        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">All records <span>{records.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => setSearch(event.target.value)} /></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">All records <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
         <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
-          {visibleRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions"><button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div></td></tr>)}
+          {pagedRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions">{module.id === "enquiry-inbox" && perms?.canCreate && record.fields.status !== "Completed" && <button type="button" className="button button-outline verify-row-btn" onClick={() => convertEnquiryToStudent(record)}>Enroll</button>}{perms?.canEdit && <button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button>}{perms?.canDelete && <button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button>}</div></td></tr>)}
           {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No records match your search." : "No records yet. Add the first one to get started."}</td></tr>}
           {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading records from MongoDB Atlas…</td></tr>}
         </tbody></table></div>
-        <div className="table-pagination"><span>Showing <strong>{visibleRecords.length}</strong> of <strong>{records.length}</strong> records</span><div><button className="pagination-active">1</button></div></div>
+        <TablePaginationBar totalCount={visibleRecords.length} shownCount={pagedRecords.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
       </div>
     </>
   );
@@ -2269,6 +2504,7 @@ function TeacherProfileFormFields({
   idProofFile,
   setIdProofFile,
   includeCredentials = false,
+  branches = [],
   resetKey = 0,
   isEditing = false,
   existingPhotoFileId = "",
@@ -2394,6 +2630,30 @@ function TeacherProfileFormFields({
                 value={values.role || null}
                 onChange={(_, nextValue) => setValues((current) => ({ ...current, role: nextValue || "" }))}
                 renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select role" />}
+              />
+            </label>
+            <label>
+              Branch / Campus
+              <Autocomplete
+                options={[
+                  { code: "ALL", label: "All branches (Head Office)" },
+                  ...branches.map((b) => ({
+                    code: b.code || b.name,
+                    label: b.code ? `${b.code} · ${b.name}` : b.name,
+                  })),
+                ]}
+                disableClearable
+                value={[
+                  { code: "ALL", label: "All branches (Head Office)" },
+                  ...branches.map((b) => ({
+                    code: b.code || b.name,
+                    label: b.code ? `${b.code} · ${b.name}` : b.name,
+                  })),
+                ].find((opt) => opt.code === (values.branchCode || "ALL")) || { code: "ALL", label: "All branches (Head Office)" }}
+                getOptionLabel={(opt) => opt.label}
+                isOptionEqualToValue={(opt, val) => opt.code === val.code}
+                onChange={(_, nextOpt) => setValues((current) => ({ ...current, branchCode: nextOpt?.code || "ALL" }))}
+                renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select branch" />}
               />
             </label>
             {values.role === "Student" && (
@@ -2539,12 +2799,13 @@ function TeacherProfileFormFields({
   );
 }
 
-function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
+function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms, onContextChanged }) {
   const isUserMode = mode === "user";
   const emptyForm = {
     username: "",
     password: "",
     role: isUserMode ? "" : "Teacher",
+    branchCode: activeBranch && activeBranch !== "ALL" ? activeBranch : "ALL",
     grade: "",
     section: "",
     name: "",
@@ -2626,6 +2887,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
       username: profile.username || "",
       password: "",
       role: profile.role || (isUserMode ? "" : "Teacher"),
+      branchCode: profile.branchCode || "ALL",
       grade: profile.grade || "",
       section: profile.section || "",
       name: profile.name || "",
@@ -2778,27 +3040,44 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
               : "Create staff & teacher profiles with login credentials, ID proof & photo. Profiles go to the Principal for verification before login & attendance are enabled."}
           </p>
         </div>
-        <button
-          type="button"
-          className="button button-primary"
-          onClick={() => {
-            if (formOpen) {
-              resetFormState();
-              setFormOpen(false);
-            } else {
-              resetFormState();
-              setFormOpen(true);
-            }
-          }}
-        >
-          <Plus size={15} /> {formOpen ? "Hide form" : (isUserMode ? "Create user" : "Create staff & teacher")}
-        </button>
+        <div className="welcome-actions">
+          {perms?.canExport && filteredProfiles.length > 0 && (
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={() => exportRowsToCsv(
+                isUserMode ? "users.csv" : "staff-teachers.csv",
+                ["Name", "Father Name", "Login ID", "Role", "Branch", "Gender", "Email ID", "ID Proof", "ID Proof Number", "Status"],
+                filteredProfiles.map((p) => [p.name, p.fatherName, p.username, p.role || "Teacher", p.branchCode || "ALL", p.gender, p.email, p.idProofType, p.idProofNumber, p.isDeactivated ? "Deactivated" : p.status]),
+              )}
+            >
+              <Download size={14} /> Export CSV
+            </button>
+          )}
+          {(!perms || perms.canCreate || editingProfile) && (
+            <button
+              type="button"
+              className="button button-primary"
+              onClick={() => {
+                if (formOpen) {
+                  resetFormState();
+                  setFormOpen(false);
+                } else {
+                  resetFormState();
+                  setFormOpen(true);
+                }
+              }}
+            >
+              <Plus size={15} /> {formOpen ? "Hide form" : (isUserMode ? "Create user" : "Create staff & teacher")}
+            </button>
+          )}
+        </div>
       </div>
 
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
 
-      {formOpen && (
+      {formOpen && (editingProfile ? (!perms || perms.canEdit) : (!perms || perms.canCreate)) && (
         <form ref={formRef} className="panel erp-record-form" onSubmit={submitStaff}>
           <div className="panel-heading">
             <div>
@@ -2833,6 +3112,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
             idProofFile={idProofFile}
             setIdProofFile={setIdProofFile}
             includeCredentials
+            branches={branches}
             resetKey={resetKey}
             isEditing={Boolean(editingProfile)}
             existingPhotoFileId={editingProfile?.photoFileId || ""}
@@ -2938,17 +3218,19 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
                   </td>
                   <td>
                     <div className="table-actions-icons">
-                      <button
-                        type="button"
-                        className="action-icon-btn action-edit"
-                        data-tooltip="Edit"
-                        title="Edit"
-                        aria-label={`Edit ${profile.name}`}
-                        onClick={() => startEdit(profile)}
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      {isUserMode && (
+                      {(!perms || perms.canEdit) && (
+                        <button
+                          type="button"
+                          className="action-icon-btn action-edit"
+                          data-tooltip="Edit"
+                          title="Edit"
+                          aria-label={`Edit ${profile.name}`}
+                          onClick={() => startEdit(profile)}
+                        >
+                          <Pencil size={15} />
+                        </button>
+                      )}
+                      {isUserMode && (!perms || perms.canEdit) && (
                         <button
                           type="button"
                           className={`action-icon-btn ${profile.isDeactivated ? "action-activate" : "action-deactivate"}`}

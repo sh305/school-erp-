@@ -581,4 +581,103 @@ public static class ErpRecordAuthorization
         !string.IsNullOrWhiteSpace(expected) &&
         record.Fields.TryGetValue(name, out var value) &&
         string.Equals(value, expected, StringComparison.OrdinalIgnoreCase);
+
+    public static async Task<(bool Allowed, string? EffectiveBranchCode)> ResolveBranchScopeAsync(
+        ClaimsPrincipal user,
+        IMongoDatabase database,
+        string? requestedBranch,
+        CancellationToken cancellationToken)
+    {
+        if (IsSchoolAdministrator(user))
+        {
+            return (true, requestedBranch);
+        }
+
+        var username = user.Identity?.Name ?? string.Empty;
+        var displayName = user.FindFirstValue("displayName") ?? string.Empty;
+        var mappingRecords = await database.GetCollection<ErpRecord>("erpRecords")
+            .Find(r => r.ModuleId == "user-branch-access")
+            .Limit(500)
+            .ToListAsync(cancellationToken);
+
+        var userMapping = mappingRecords.FirstOrDefault(r =>
+            r.Fields.TryGetValue("userName", out var mappedUser) &&
+            (string.Equals(mappedUser.Trim(), username, StringComparison.OrdinalIgnoreCase) ||
+             (!string.IsNullOrWhiteSpace(displayName) &&
+              string.Equals(mappedUser.Trim(), displayName, StringComparison.OrdinalIgnoreCase))));
+
+        if (userMapping is not null)
+        {
+            var accessMode = userMapping.Fields.GetValueOrDefault("accessMode", string.Empty);
+            var canViewAll = string.Equals(accessMode, "All Branches", StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(userMapping.Fields.GetValueOrDefault("canViewConsolidated", "false"), "true", StringComparison.OrdinalIgnoreCase);
+            if (canViewAll)
+            {
+                return (true, requestedBranch);
+            }
+
+            var allowed = userMapping.Fields.GetValueOrDefault("allowedBranches", string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (allowed.Count > 0)
+            {
+                if (string.IsNullOrWhiteSpace(requestedBranch) || requestedBranch.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (true, allowed.First());
+                }
+                return allowed.Contains(requestedBranch.Trim())
+                    ? (true, requestedBranch.Trim())
+                    : (false, null);
+            }
+        }
+
+        var assignedBranch = user.FindFirstValue("branchCode")?.Trim();
+        if (!string.IsNullOrWhiteSpace(assignedBranch))
+        {
+            if (string.IsNullOrWhiteSpace(requestedBranch) || requestedBranch.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+            {
+                return (true, assignedBranch);
+            }
+            return string.Equals(requestedBranch.Trim(), assignedBranch, StringComparison.OrdinalIgnoreCase)
+                ? (true, assignedBranch)
+                : (false, null);
+        }
+
+        return (true, requestedBranch);
+    }
+}
+
+public static class SecurityAuditLogger
+{
+    public static Task WriteAsync(
+        IMongoDatabase database,
+        string userName,
+        string eventType,
+        string status,
+        string details,
+        string branchCode = "ALL",
+        CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        return database.GetCollection<ErpRecord>("erpRecords").InsertOneAsync(
+            new ErpRecord
+            {
+                ModuleId = "security-audit-logs",
+                BranchCode = string.IsNullOrWhiteSpace(branchCode) ? "ALL" : branchCode,
+                Title = $"{eventType}: {userName}",
+                Status = status,
+                Fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["timestamp"] = now.ToString("yyyy-MM-dd HH:mm:ss 'UTC'"),
+                    ["userName"] = string.IsNullOrWhiteSpace(userName) ? "System" : userName,
+                    ["eventType"] = eventType,
+                    ["branchIp"] = string.IsNullOrWhiteSpace(branchCode) ? "ALL" : branchCode,
+                    ["status"] = status,
+                    ["details"] = details
+                },
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now
+            },
+            cancellationToken: cancellationToken);
+    }
 }

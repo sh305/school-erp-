@@ -170,6 +170,7 @@ public static class HrmsEndpoints
             [FromForm] string idProofNumber,
             [FromForm] IFormFile photo,
             [FromForm] IFormFile idProof,
+            [FromForm] string? branchCode,
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
@@ -181,9 +182,22 @@ public static class HrmsEndpoints
                 return Results.Forbid();
             }
 
-            var branchCode = httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
+            var effectiveBranch = !string.IsNullOrWhiteSpace(branchCode)
+                ? branchCode
+                : httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
             var result = await hrms.CreateStaffProfileAsync(
-                username, password, role, grade, section, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, branchCode, cancellationToken);
+                username, password, role, grade, section, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, effectiveBranch, cancellationToken);
+            if (result.Value is not null)
+            {
+                await SecurityAuditLogger.WriteAsync(
+                    database,
+                    user.Identity?.Name ?? "Administrator",
+                    "User Created",
+                    "Pending Approval",
+                    $"Created @{result.Value.Username} ({result.Value.Role}).",
+                    result.Value.BranchCode ?? "ALL",
+                    cancellationToken);
+            }
             return ToResult(result, "/api/hrms/profiles");
         })
             .DisableAntiforgery()
@@ -213,6 +227,7 @@ public static class HrmsEndpoints
             [FromForm] string idProofNumber,
             [FromForm] IFormFile? photo,
             [FromForm] IFormFile? idProof,
+            [FromForm] string? branchCode,
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
@@ -225,7 +240,18 @@ public static class HrmsEndpoints
             }
 
             var result = await hrms.UpdateStaffProfileAsync(
-                accountId, username, password, role, grade, section, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, cancellationToken);
+                accountId, username, password, role, grade, section, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, cancellationToken, branchCode);
+            if (result.Value is not null)
+            {
+                await SecurityAuditLogger.WriteAsync(
+                    database,
+                    user.Identity?.Name ?? "Administrator",
+                    "User Updated",
+                    "Updated",
+                    $"Updated @{result.Value.Username} ({result.Value.Role}).",
+                    result.Value.BranchCode ?? "ALL",
+                    cancellationToken);
+            }
             return result.Value is null
                 ? Results.Problem(statusCode: result.StatusCode, title: result.Message ?? "Request rejected.")
                 : Results.Ok(result.Value);
@@ -252,6 +278,7 @@ public static class HrmsEndpoints
             string accountId,
             ReviewDecisionRequest request,
             ClaimsPrincipal user,
+            MongoDB.Driver.IMongoDatabase database,
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
@@ -260,9 +287,19 @@ public static class HrmsEndpoints
                 return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Choose Approved or Rejected and keep the note under 500 characters.");
             }
             var profile = await hrms.ReviewProfileAsync(accountId, AccountId(user), request, cancellationToken);
-            return profile is null
-                ? Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Pending profile not found or decision is invalid.")
-                : Results.Ok(profile);
+            if (profile is null)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status404NotFound, title: "Pending profile not found or decision is invalid.");
+            }
+            await SecurityAuditLogger.WriteAsync(
+                database,
+                user.Identity?.Name ?? "Principal",
+                "Profile Review",
+                request.Decision,
+                $"{request.Decision} profile of {profile.Name} (@{profile.Username}).",
+                profile.BranchCode ?? "ALL",
+                cancellationToken);
+            return Results.Ok(profile);
         })
             .WithName("ReviewTeacherProfile")
             .WithSummary("Approve or reject a pending teacher profile.")

@@ -29,7 +29,12 @@ public static class ErpScreenEndpointMapper
                 return Results.Forbid();
             }
 
-            var branchCode = ReadBranchCode(httpContext);
+            var (branchAllowed, branchCode) = await ErpRecordAuthorization.ResolveBranchScopeAsync(
+                user, database, ReadBranchCode(httpContext), cancellationToken);
+            if (!branchAllowed)
+            {
+                return Results.Forbid();
+            }
             var service = (IErpScreenService)services.GetRequiredService(serviceType);
             var records = (await service.GetRecordsAsync(cancellationToken, branchCode)).ToList();
             if (!ErpRecordAuthorization.IsSchoolAdministrator(user) &&
@@ -80,8 +85,15 @@ public static class ErpScreenEndpointMapper
                 return Results.Forbid();
             }
 
+            var (branchAllowed, effectiveBranch) = await ErpRecordAuthorization.ResolveBranchScopeAsync(
+                user, database, ReadBranchCode(httpContext), cancellationToken);
+            if (!branchAllowed)
+            {
+                return Results.Forbid();
+            }
+
             var service = (IErpScreenService)services.GetRequiredService(serviceType);
-            var result = await service.CreateAsync(request, user, cancellationToken, ReadBranchCode(httpContext));
+            var result = await service.CreateAsync(request, user, cancellationToken, effectiveBranch);
             if (result.Status != ErpScreenMutationStatus.Succeeded)
             {
                 return ToErrorResult(result);
@@ -89,6 +101,17 @@ public static class ErpScreenEndpointMapper
 
             var record = result.Record ??
                 throw new InvalidOperationException("The ERP screen service returned a successful create without a record.");
+            if (moduleId is "role-menu-permissions" or "user-branch-access")
+            {
+                await SecurityAuditLogger.WriteAsync(
+                    database,
+                    user.Identity?.Name ?? "Administrator",
+                    moduleId == "role-menu-permissions" ? "Permission Change" : "Branch Mapping",
+                    "Created",
+                    $"{record.Title} updated for {record.Fields.GetValueOrDefault("username", record.Fields.GetValueOrDefault("userName", "user"))}.",
+                    effectiveBranch ?? "ALL",
+                    cancellationToken);
+            }
             return Results.Created($"{route}/{record.Id}", record);
         })
         .WithName($"CreateErpScreen_{moduleId}_Record")
@@ -112,13 +135,20 @@ public static class ErpScreenEndpointMapper
                 return Results.Forbid();
             }
 
+            var (branchAllowed, effectiveBranch) = await ErpRecordAuthorization.ResolveBranchScopeAsync(
+                user, database, ReadBranchCode(httpContext), cancellationToken);
+            if (!branchAllowed)
+            {
+                return Results.Forbid();
+            }
+
             if (!ObjectId.TryParse(id, out _))
             {
                 return Results.BadRequest(new { message = "A valid record ID is required." });
             }
 
             var service = (IErpScreenService)services.GetRequiredService(serviceType);
-            var result = await service.UpdateAsync(id, request, user, cancellationToken, ReadBranchCode(httpContext));
+            var result = await service.UpdateAsync(id, request, user, cancellationToken, effectiveBranch);
             if (result.Status != ErpScreenMutationStatus.Succeeded)
             {
                 return ToErrorResult(result);
@@ -126,6 +156,17 @@ public static class ErpScreenEndpointMapper
 
             var record = result.Record ??
                 throw new InvalidOperationException("The ERP screen service returned a successful update without a record.");
+            if (moduleId is "role-menu-permissions" or "user-branch-access")
+            {
+                await SecurityAuditLogger.WriteAsync(
+                    database,
+                    user.Identity?.Name ?? "Administrator",
+                    moduleId == "role-menu-permissions" ? "Permission Change" : "Branch Mapping",
+                    "Updated",
+                    $"{record.Title} updated for {record.Fields.GetValueOrDefault("username", record.Fields.GetValueOrDefault("userName", "user"))}.",
+                    effectiveBranch ?? "ALL",
+                    cancellationToken);
+            }
             return Results.Ok(record);
         })
         .WithName($"UpdateErpScreen_{moduleId}_Record")
@@ -137,6 +178,7 @@ public static class ErpScreenEndpointMapper
         .Produces(StatusCodes.Status404NotFound);
 
         endpoints.MapDelete($"{route}/{{id}}", async Task<IResult> (
+            HttpContext httpContext,
             string id,
             ClaimsPrincipal user,
             IMongoDatabase database,
@@ -144,6 +186,13 @@ public static class ErpScreenEndpointMapper
             CancellationToken cancellationToken) =>
         {
             if (!await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, moduleId, "canDelete", cancellationToken))
+            {
+                return Results.Forbid();
+            }
+
+            var (branchAllowed, _) = await ErpRecordAuthorization.ResolveBranchScopeAsync(
+                user, database, ReadBranchCode(httpContext), cancellationToken);
+            if (!branchAllowed)
             {
                 return Results.Forbid();
             }

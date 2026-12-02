@@ -1,8 +1,10 @@
-using Microsoft.AspNetCore.Http.Features;
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Authentication;
 using System.Globalization;
 using System.Security.Claims;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.RateLimiting;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
@@ -14,6 +16,19 @@ builder.WebHost.ConfigureKestrel(options =>
     options.Limits.MaxRequestBodySize = maximumVideoSizeBytes + 1024 * 1024);
 builder.Services.Configure<FormOptions>(options =>
     options.MultipartBodyLengthLimit = maximumVideoSizeBytes + 1024 * 1024);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("AuthLoginLimiter", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 15,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
 builder.Services.AddAuthentication("Bearer")
     .AddScheme<AuthenticationSchemeOptions, BearerTokenHandler>("Bearer", _ => { });
 builder.Services.AddAuthorization(options =>
@@ -64,6 +79,7 @@ var database = app.Services.GetRequiredService<IMongoDatabase>();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseCors();
+app.UseRateLimiter();
 var webRootPath = app.Environment.WebRootPath;
 if (webRootPath is not null && File.Exists(Path.Combine(webRootPath, "index.html")))
 {
@@ -423,7 +439,105 @@ app.MapPost("/api/admission-enquiries", async (AdmissionEnquiryRequest request, 
     await database.GetCollection<AdmissionEnquiry>("admissionEnquiries")
         .InsertOneAsync(enquiry, cancellationToken: cancellationToken);
 
+    var now = DateTime.UtcNow;
+    await database.GetCollection<ErpRecord>("erpRecords").InsertOneAsync(
+        new ErpRecord
+        {
+            ModuleId = "enquiry-inbox",
+            BranchCode = string.Empty,
+            Title = enquiry.StudentName,
+            Status = "New",
+            Fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["parentName"] = enquiry.ParentName,
+                ["studentName"] = enquiry.StudentName,
+                ["phone"] = enquiry.Phone,
+                ["email"] = enquiry.Email,
+                ["grade"] = enquiry.Grade,
+                ["branch"] = "All branches",
+                ["status"] = "New"
+            },
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        },
+        cancellationToken: cancellationToken);
+
     return Results.Created($"/api/admission-enquiries/{enquiry.Id}", new { enquiry.Id, enquiry.Status });
+}).AllowAnonymous();
+
+app.MapPost("/api/setup/files", async (
+    IFormFile file,
+    ClaimsPrincipal user,
+    IMongoDatabase database,
+    CancellationToken cancellationToken) =>
+{
+    var allowed = IsSchoolAdministrator(user) ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "setup-organization-profile", "canCreate", cancellationToken) ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "setup-organization-profile", "canEdit", cancellationToken);
+    if (!allowed)
+    {
+        return Results.Forbid();
+    }
+    if (file is null || file.Length is <= 0 or > 5 * 1024 * 1024)
+    {
+        return Results.BadRequest(new { message = "Upload a PNG, JPG, or SVG image up to 5 MB." });
+    }
+    var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+    var contentType = ext switch
+    {
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".svg" => "image/svg+xml",
+        _ => null
+    };
+    if (contentType is null)
+    {
+        return Results.BadRequest(new { message = "Only PNG, JPG, or SVG logos are supported." });
+    }
+
+    var bucket = new GridFSBucket(database, new GridFSBucketOptions { BucketName = "setupFiles" });
+    var metadata = new BsonDocument
+    {
+        { "contentType", contentType },
+        { "originalName", Path.GetFileName(file.FileName) },
+        { "uploadedAtUtc", DateTime.UtcNow }
+    };
+    await using var stream = file.OpenReadStream();
+    var fileId = await bucket.UploadFromStreamAsync(
+        $"{Guid.NewGuid():N}{ext}",
+        stream,
+        new GridFSUploadOptions { Metadata = metadata },
+        cancellationToken);
+    return Results.Ok(new
+    {
+        fileId = fileId.ToString(),
+        fileName = Path.GetFileName(file.FileName),
+        url = $"/api/setup/files/{fileId}"
+    });
+}).DisableAntiforgery();
+
+app.MapGet("/api/setup/files/{fileId}", async (
+    string fileId,
+    IMongoDatabase database,
+    HttpContext httpContext,
+    CancellationToken cancellationToken) =>
+{
+    if (!ObjectId.TryParse(fileId, out var objectId))
+    {
+        return Results.NotFound();
+    }
+    var bucket = new GridFSBucket(database, new GridFSBucketOptions { BucketName = "setupFiles" });
+    try
+    {
+        var downloadStream = await bucket.OpenDownloadStreamAsync(objectId, cancellationToken: cancellationToken);
+        var contentType = downloadStream.FileInfo.Metadata?.GetValue("contentType", "application/octet-stream").AsString ?? "application/octet-stream";
+        httpContext.Response.Headers.CacheControl = "public, max-age=86400";
+        return Results.Stream(downloadStream, contentType, enableRangeProcessing: false);
+    }
+    catch (GridFSFileNotFoundException)
+    {
+        return Results.NotFound();
+    }
 }).AllowAnonymous();
 
 app.MapGet("/api/students", async (string? search, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>

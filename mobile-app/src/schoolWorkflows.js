@@ -22,8 +22,8 @@ import styles from "../styles.js";
 
 const startCoordinates = { latitude: 28.6139, longitude: 77.209 };
 
-export function HrmsScreen({ page, onBack }) {
-  const props = { onBack };
+export function HrmsScreen({ page, perms, onBack }) {
+  const props = { onBack, perms };
   if (page.id === "hrms-staff-create") return <StaffCreateScreen {...props} />;
   if (page.id === "hrms-geofence") return <GeofenceScreen {...props} />;
   if (page.id === "hrms-attendance-policy") return <LatePolicyScreen {...props} />;
@@ -240,6 +240,38 @@ function MobilePasswordModal({ modal, onClose }) {
   );
 }
 
+function RemoteFileThumb({ fileId, caption, title, onPreview }) {
+  const [isPdf, setIsPdf] = useState(false);
+  const authHeaders = useMemo(() => ({ Authorization: `Bearer ${getApiAccessToken()}` }), []);
+  const uri = `${API_BASE_URL}/api/hrms/profile-files/${fileId}`;
+
+  useEffect(() => {
+    let active = true;
+    fetch(uri, { headers: authHeaders })
+      .then((res) => {
+        if (!active) return;
+        const ct = res.headers.get("content-type") || "";
+        setIsPdf(ct.toLowerCase().includes("pdf"));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [uri]);
+
+  return (
+    <Pressable
+      style={styles.thumbCard}
+      onPress={() => onPreview?.({ uri, headers: authHeaders, fileId, isPdf, title })}
+    >
+      {isPdf ? (
+        <View style={styles.pdfThumbBox}><Text style={styles.pdfThumbLabel}>PDF</Text></View>
+      ) : (
+        <Image source={{ uri, headers: authHeaders }} style={styles.thumbImage} />
+      )}
+      <Text style={styles.thumbCaption}>{isPdf ? "Tap: PDF" : caption}</Text>
+    </Pressable>
+  );
+}
+
 function MobileProfileForm({
   values,
   setValues,
@@ -249,12 +281,12 @@ function MobileProfileForm({
   onPickPhotoFile,
   onOpenCamera,
   includeCredentials = false,
+  branches = [],
   isEditing = false,
   existingPhotoFileId = "",
   existingIdProofFileId = "",
   onPreviewMedia,
 }) {
-  const authHeaders = useMemo(() => ({ Authorization: `Bearer ${getApiAccessToken()}` }), []);
   const localProofIsPdf = proof ? isPdfMimeOrName(proof.mimeType || proof.name) : false;
 
   return (
@@ -286,6 +318,25 @@ function MobileProfileForm({
               <Choice key={r} label={r} active={values.role === r} onPress={() => setValues((c) => ({ ...c, role: r }))} />
             ))}
           </View>
+          {branches.length > 0 && (
+            <>
+              <Text style={styles.inputLabel}>Branch / Campus</Text>
+              <View style={styles.optionWrap}>
+                <Choice label="All branches" active={!values.branchCode || values.branchCode === "ALL"} onPress={() => setValues((c) => ({ ...c, branchCode: "ALL" }))} />
+                {branches.map((branch) => {
+                  const code = (branch.code || branch.name).trim();
+                  return (
+                    <Choice
+                      key={code}
+                      label={branch.code ? `${branch.code} · ${branch.name}` : branch.name}
+                      active={values.branchCode === code}
+                      onPress={() => setValues((c) => ({ ...c, branchCode: code }))}
+                    />
+                  );
+                })}
+              </View>
+            </>
+          )}
           {values.role === "Student" && (
             <>
               <InputField label="Grade / Class" value={values.grade} onChangeText={(text) => setValues((c) => ({ ...c, grade: text }))} />
@@ -316,7 +367,12 @@ function MobileProfileForm({
         <SecondaryButton label={proof?.name ? `ID Proof: ${proof.name}` : "Upload ID Proof"} onPress={onPickProof} />
       </View>
       <Text style={styles.cardDetail}>{proof ? `ID Proof selected: ${proof.name}` : isEditing && existingIdProofFileId ? "Using existing ID proof (tap to replace)" : "ID Proof: image or PDF"}</Text>
-      {proof && !localProofIsPdf && proof.uri ? (
+      {proof && localProofIsPdf ? (
+        <View style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}>
+          <View style={styles.pdfThumbBox}><Text style={styles.pdfThumbLabel}>PDF</Text></View>
+          <Text style={styles.thumbCaption}>{proof.name}</Text>
+        </View>
+      ) : proof && proof.uri ? (
         <Pressable
           style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}
           onPress={() => onPreviewMedia?.({ uri: proof.uri, title: proof.name || "Uploaded ID Proof", isPdf: false })}
@@ -325,19 +381,9 @@ function MobileProfileForm({
           <Text style={styles.thumbCaption}>Tap to view full image</Text>
         </Pressable>
       ) : !proof && isEditing && existingIdProofFileId ? (
-        <Pressable
-          style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}
-          onPress={() => onPreviewMedia?.({
-            uri: `${API_BASE_URL}/api/hrms/profile-files/${existingIdProofFileId}`,
-            headers: authHeaders,
-            fileId: existingIdProofFileId,
-            title: "Saved ID Proof",
-            isPdf: false,
-          })}
-        >
-          <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${existingIdProofFileId}`, headers: authHeaders }} style={styles.thumbImage} />
-          <Text style={styles.thumbCaption}>Tap to view full image</Text>
-        </Pressable>
+        <View style={{ alignSelf: "flex-start", marginTop: 6 }}>
+          <RemoteFileThumb fileId={existingIdProofFileId} caption="Tap to view full image" title="Saved ID Proof" onPreview={onPreviewMedia} />
+        </View>
       ) : null}
 
       <View style={[styles.buttonRow, { marginTop: 10 }]}>
@@ -354,29 +400,21 @@ function MobileProfileForm({
           <Text style={styles.thumbCaption}>Tap to view full image</Text>
         </Pressable>
       ) : isEditing && existingPhotoFileId ? (
-        <Pressable
-          style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}
-          onPress={() => onPreviewMedia?.({
-            uri: `${API_BASE_URL}/api/hrms/profile-files/${existingPhotoFileId}`,
-            headers: authHeaders,
-            title: "Saved Photo",
-            isPdf: false,
-          })}
-        >
-          <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${existingPhotoFileId}`, headers: authHeaders }} style={styles.thumbImage} />
-          <Text style={styles.thumbCaption}>Tap to view full image</Text>
-        </Pressable>
+        <View style={{ alignSelf: "flex-start", marginTop: 6 }}>
+          <RemoteFileThumb fileId={existingPhotoFileId} caption="Tap to view full image" title="Saved Photo" onPreview={onPreviewMedia} />
+        </View>
       ) : null}
     </>
   );
 }
 
-export function StaffCreateScreen({ mode = "staff", onBack }) {
+export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
   const isUserMode = mode === "user";
   const emptyValues = {
     username: "",
     password: "",
     role: isUserMode ? "" : "Teacher",
+    branchCode: "ALL",
     grade: "",
     section: "",
     name: "",
@@ -393,6 +431,7 @@ export function StaffCreateScreen({ mode = "staff", onBack }) {
   const [proof, setProof] = useState(null);
   const [photoAsset, setPhotoAsset] = useState(null);
   const [profiles, setProfiles] = useState([]);
+  const [branches, setBranches] = useState([]);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize] = useState(8);
@@ -403,12 +442,15 @@ export function StaffCreateScreen({ mode = "staff", onBack }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const camera = useRef(null);
-  const authHeaders = useMemo(() => ({ Authorization: `Bearer ${getApiAccessToken()}` }), []);
 
   async function loadAll() {
     try {
-      const profileList = await apiRequest("/api/hrms/profiles").catch(() => []);
+      const [profileList, ctx] = await Promise.all([
+        apiRequest("/api/hrms/profiles").catch(() => []),
+        apiRequest("/api/erp/context").catch(() => null),
+      ]);
       setProfiles(Array.isArray(profileList) ? profileList : []);
+      if (ctx?.branches) setBranches(ctx.branches);
     } catch {
       // ignore
     }
@@ -468,6 +510,7 @@ export function StaffCreateScreen({ mode = "staff", onBack }) {
       username: p.username || "",
       password: "",
       role: p.role || (isUserMode ? "" : "Teacher"),
+      branchCode: p.branchCode || "ALL",
       grade: p.grade || "",
       section: p.section || "",
       name: p.name || "",
@@ -580,27 +623,32 @@ export function StaffCreateScreen({ mode = "staff", onBack }) {
         </View>
       ) : (
         <>
-          <MobileProfileForm
-            values={values}
-            setValues={setValues}
-            proof={proof}
-            onPickProof={pickProof}
-            photoAsset={photoAsset}
-            onPickPhotoFile={pickPhotoFile}
-            onOpenCamera={openCamera}
-            includeCredentials
-            isEditing={Boolean(editingProfile)}
-            existingPhotoFileId={editingProfile?.photoFileId || ""}
-            existingIdProofFileId={editingProfile?.idProofFileId || ""}
-            onPreviewMedia={setPreviewModal}
-          />
-          {!!error && <Text style={styles.errorText}>{error}</Text>}
-          <PrimaryButton
-            label={saving ? (editingProfile ? "Updating…" : "Creating…") : editingProfile ? "Update" : (isUserMode ? "Create user" : "Create staff & teacher")}
-            disabled={saving}
-            onPress={submitProfile}
-          />
-          {editingProfile ? <SecondaryButton label="Cancel edit" onPress={() => { setEditingProfile(null); setValues(emptyValues); setProof(null); setPhotoAsset(null); }} /> : null}
+          {(editingProfile ? (!perms || perms.canEdit) : (!perms || perms.canCreate)) ? (
+            <>
+              <MobileProfileForm
+                values={values}
+                setValues={setValues}
+                proof={proof}
+                onPickProof={pickProof}
+                photoAsset={photoAsset}
+                onPickPhotoFile={pickPhotoFile}
+                onOpenCamera={openCamera}
+                includeCredentials
+                branches={branches}
+                isEditing={Boolean(editingProfile)}
+                existingPhotoFileId={editingProfile?.photoFileId || ""}
+                existingIdProofFileId={editingProfile?.idProofFileId || ""}
+                onPreviewMedia={setPreviewModal}
+              />
+              {!!error && <Text style={styles.errorText}>{error}</Text>}
+              <PrimaryButton
+                label={saving ? (editingProfile ? "Updating…" : "Creating…") : editingProfile ? "Update" : (isUserMode ? "Create user" : "Create staff & teacher")}
+                disabled={saving}
+                onPress={submitProfile}
+              />
+              {editingProfile ? <SecondaryButton label="Cancel edit" onPress={() => { setEditingProfile(null); setValues(emptyValues); setProof(null); setPhotoAsset(null); }} /> : null}
+            </>
+          ) : null}
 
           <Text style={styles.sectionTitle}>{isUserMode ? `Created users (${filtered.length})` : `Staff & teachers (${filtered.length})`}</Text>
           <TextInput
@@ -615,34 +663,24 @@ export function StaffCreateScreen({ mode = "staff", onBack }) {
               {p.isDeactivated ? <View style={styles.badgeDeactivated}><Text style={styles.badgeDeactivatedText}>Deactivated</Text></View> : null}
               <Text style={styles.cardTitle}>{p.name} · {p.status === "Pending" ? "Waiting for approval" : p.status}</Text>
               <Text style={styles.cardDetail}>Father Name: {p.fatherName || "—"}</Text>
-              <Text style={styles.cardDetail}>Login ID: {p.username ? `@${p.username}` : "—"} · Role: {p.role || "Teacher"}</Text>
+              <Text style={styles.cardDetail}>Login ID: {p.username ? `@${p.username}` : "—"} · Role: {p.role || "Teacher"} · Branch: {p.branchCode || "All branches"}</Text>
               <Text style={styles.cardDetail}>Gender: {p.gender || "—"} · Email: {p.email || "—"}</Text>
               <Text style={styles.cardDetail}>ID Proof: {p.idProofType || "—"} · Number: {p.idProofNumber || "—"}</Text>
               <View style={styles.thumbRow}>
                 {p.photoFileId ? (
-                  <Pressable
-                    style={styles.thumbCard}
-                    onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.photoFileId}`, headers: authHeaders, title: `${p.name} · User profile` })}
-                  >
-                    <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.photoFileId}`, headers: authHeaders }} style={styles.thumbImage} />
-                    <Text style={styles.thumbCaption}>Tap: Profile</Text>
-                  </Pressable>
+                  <RemoteFileThumb fileId={p.photoFileId} caption="Tap: Profile" title={`${p.name} · User profile`} onPreview={setPreviewModal} />
                 ) : null}
                 {p.idProofFileId ? (
-                  <Pressable
-                    style={styles.thumbCard}
-                    onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.idProofFileId}`, headers: authHeaders, fileId: p.idProofFileId, title: `${p.name} · ${p.idProofType || "ID Proof"}` })}
-                  >
-                    <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.idProofFileId}`, headers: authHeaders }} style={styles.thumbImage} />
-                    <Text style={styles.thumbCaption}>Tap: ID Proof</Text>
-                  </Pressable>
+                  <RemoteFileThumb fileId={p.idProofFileId} caption="Tap: ID Proof" title={`${p.name} · ${p.idProofType || "ID Proof"}`} onPreview={setPreviewModal} />
                 ) : null}
               </View>
               <View style={styles.actionChipRow}>
-                <Pressable style={styles.actionChip} onPress={() => startEdit(p)}>
-                  <Text style={styles.actionChipText}>✎ Edit</Text>
-                </Pressable>
-                {isUserMode ? (
+                {(!perms || perms.canEdit) ? (
+                  <Pressable style={styles.actionChip} onPress={() => startEdit(p)}>
+                    <Text style={styles.actionChipText}>✎ Edit</Text>
+                  </Pressable>
+                ) : null}
+                {isUserMode && (!perms || perms.canEdit) ? (
                   <Pressable style={p.isDeactivated ? styles.actionChip : styles.actionChipDanger} onPress={() => toggleDeactivate(p)}>
                     <Text style={p.isDeactivated ? styles.actionChipText : styles.actionChipDangerText}>
                       {p.isDeactivated ? "✓ Activate" : "⊘ Deactivate"}
@@ -1444,22 +1482,10 @@ function ProfileApprovalsScreen({ onBack }) {
           <Text style={styles.cardDetail}>Address: {profile.address}</Text>
           <View style={styles.thumbRow}>
             {profile.photoFileId ? (
-              <Pressable
-                style={styles.thumbCard}
-                onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.photoFileId}`, headers: authHeaders, title: `${profile.name} · User profile` })}
-              >
-                <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.photoFileId}`, headers: authHeaders }} style={styles.thumbImage} />
-                <Text style={styles.thumbCaption}>Tap: Profile</Text>
-              </Pressable>
+              <RemoteFileThumb fileId={profile.photoFileId} caption="Tap: Profile" title={`${profile.name} · User profile`} onPreview={setPreviewModal} />
             ) : null}
             {profile.idProofFileId ? (
-              <Pressable
-                style={styles.thumbCard}
-                onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.idProofFileId}`, headers: authHeaders, fileId: profile.idProofFileId, title: `${profile.name} · ${profile.idProofType || "ID Proof"}` })}
-              >
-                <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.idProofFileId}`, headers: authHeaders }} style={styles.thumbImage} />
-                <Text style={styles.thumbCaption}>Tap: ID Proof</Text>
-              </Pressable>
+              <RemoteFileThumb fileId={profile.idProofFileId} caption="Tap: ID Proof" title={`${profile.name} · ${profile.idProofType || "ID Proof"}`} onPreview={setPreviewModal} />
             ) : null}
           </View>
           {profile.idProofFileId ? <SecondaryButton label="Open / share ID proof file" onPress={() => openOrShareDocument(profile.idProofFileId, setError)} /> : null}

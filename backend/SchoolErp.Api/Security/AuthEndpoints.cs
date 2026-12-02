@@ -21,7 +21,9 @@ public static class AuthEndpoints
     public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapPost("/api/auth/login", async Task<IResult> (
+            HttpContext httpContext,
             LoginRequest request,
+            IMongoDatabase database,
             IAccountService accounts,
             CancellationToken cancellationToken) =>
         {
@@ -30,24 +32,33 @@ public static class AuthEndpoints
                 return Results.BadRequest(new { message = "Username and password are required." });
             }
 
+            var ip = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var attempt = await accounts.AttemptLoginAsync(request, cancellationToken);
             if (attempt.Deactivated)
             {
+                await SecurityAuditLogger.WriteAsync(database, request.Username.Trim(), "Failed Login", "Deactivated", $"Deactivated sign-in attempt from {ip}.", ip, cancellationToken);
                 return Results.Json(
                     new { message = "Your account has been deactivated. Please contact to administrator." },
                     statusCode: StatusCodes.Status403Forbidden);
             }
             if (attempt.PendingApproval)
             {
+                await SecurityAuditLogger.WriteAsync(database, request.Username.Trim(), "Failed Login", "Pending Approval", $"Unapproved sign-in attempt from {ip}.", ip, cancellationToken);
                 return Results.Json(
                     new { message = "Your account is waiting for Principal approval." },
                     statusCode: StatusCodes.Status403Forbidden);
             }
-            return attempt.Session is null
-                ? Results.Unauthorized()
-                : Results.Ok(attempt.Session);
+            if (attempt.Session is null)
+            {
+                await SecurityAuditLogger.WriteAsync(database, request.Username.Trim(), "Failed Login", "Failed", $"Invalid credentials from {ip}.", ip, cancellationToken);
+                return Results.Unauthorized();
+            }
+
+            await SecurityAuditLogger.WriteAsync(database, attempt.Session.User.Username, "User Login", "Succeeded", $"Signed in ({attempt.Session.User.Role}) from {ip}.", attempt.Session.User.BranchCode ?? ip, cancellationToken);
+            return Results.Ok(attempt.Session);
         })
             .AllowAnonymous()
+            .RequireRateLimiting("AuthLoginLimiter")
             .WithName("Login")
             .WithSummary("Sign in and create a revocable bearer session.")
             .Produces<LoginResponse>()
@@ -203,9 +214,19 @@ public static class AuthEndpoints
             }
 
             var (updated, error, statusCode) = await accounts.SetDeactivatedAsync(accountId, request.IsDeactivated, cancellationToken);
-            return updated is null
-                ? Results.Json(new { message = error }, statusCode: statusCode)
-                : Results.Ok(updated);
+            if (updated is null)
+            {
+                return Results.Json(new { message = error }, statusCode: statusCode);
+            }
+            await SecurityAuditLogger.WriteAsync(
+                database,
+                user.Identity?.Name ?? "Administrator",
+                "Deactivate / Activate",
+                request.IsDeactivated ? "Deactivated" : "Activated",
+                $"{(request.IsDeactivated ? "Deactivated" : "Activated")} @{updated.Username} ({updated.Role}).",
+                updated.BranchCode ?? "ALL",
+                cancellationToken);
+            return Results.Ok(updated);
         })
             .WithName("SetSchoolAccountDeactivated")
             .WithSummary("Block or unblock sign-in for a user account.")

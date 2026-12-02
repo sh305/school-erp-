@@ -67,7 +67,8 @@ public interface IHrmsService
         string idProofNumber,
         IFormFile? photo,
         IFormFile? idProof,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? branchCode = null);
     Task<TeacherProfileResponse?> ReviewProfileAsync(
         string accountId,
         string reviewerId,
@@ -459,7 +460,8 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
         string idProofNumber,
         IFormFile? photo,
         IFormFile? idProof,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? branchCode = null)
     {
         if (string.IsNullOrWhiteSpace(username) || username.Trim().Length > 80)
         {
@@ -500,7 +502,7 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
         }
 
         var (updatedAccount, accountError, accountStatus) = await accountService.UpdateAsync(
-            accountId, username, name, canonicalRole, string.IsNullOrWhiteSpace(password) ? null : password, grade, section, cancellationToken);
+            accountId, username, name, canonicalRole, string.IsNullOrWhiteSpace(password) ? null : password, grade, section, cancellationToken, branchCode);
         if (updatedAccount is null)
         {
             return new HrmsResult<TeacherProfileResponse>(null, accountStatus, accountError ?? "Could not update user account.");
@@ -521,6 +523,7 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
         existingProfile.IdProofNumber = idProofNumber.Trim();
         existingProfile.Username = updatedAccount.Username;
         existingProfile.Role = updatedAccount.Role;
+        existingProfile.BranchCode = updatedAccount.BranchCode;
         existingProfile.PhotoFileId = newPhotoId;
         existingProfile.IdProofFileId = newProofId;
 

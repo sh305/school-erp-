@@ -61,15 +61,41 @@ function hasMobileDefaultRoleAccess(role, menuId) {
   return false;
 }
 
+function getMobileScreenPermissions(myPermissions, role, menuId) {
+  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) {
+    return { canView: true, canCreate: true, canEdit: true, canDelete: true, canExport: true, canApprove: true };
+  }
+  if (myPermissions?.hasCustomPermissions) {
+    const matches = (myPermissions.permissions || []).filter(
+      (entry) => entry.menuId === menuId || entry.permissionKey?.endsWith(`:${menuId}`),
+    );
+    if (!matches.length) {
+      return { canView: false, canCreate: false, canEdit: false, canDelete: false, canExport: false, canApprove: false };
+    }
+    return {
+      canView: matches.some((m) => m.canView),
+      canCreate: matches.some((m) => m.canCreate),
+      canEdit: matches.some((m) => m.canEdit),
+      canDelete: matches.some((m) => m.canDelete),
+      canExport: matches.some((m) => m.canExport),
+      canApprove: matches.some((m) => m.canApprove),
+    };
+  }
+  const allowed = hasMobileDefaultRoleAccess(role, menuId);
+  const readOnlyStudent = role === "Student";
+  return {
+    canView: allowed,
+    canCreate: allowed && !readOnlyStudent,
+    canEdit: allowed && !readOnlyStudent,
+    canDelete: allowed && !readOnlyStudent,
+    canExport: allowed && !readOnlyStudent,
+    canApprove: false,
+  };
+}
+
 function canViewMobileMenu(myPermissions, role, menuId) {
   if (!menuId || menuId === "dashboard") return true;
-  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
-  if (myPermissions?.hasCustomPermissions) {
-    return (myPermissions.permissions || []).some(
-      (entry) => entry.canView && (entry.menuId === menuId || entry.permissionKey?.endsWith(`:${menuId}`)),
-    );
-  }
-  return hasMobileDefaultRoleAccess(role, menuId);
+  return getMobileScreenPermissions(myPermissions, role, menuId).canView;
 }
 
 function filterMobileEntries(entries = [], myPermissions, role) {
@@ -279,6 +305,8 @@ function AppShell() {
           <MenuPage
             module={module}
             page={selectedPage}
+            account={account}
+            myPermissions={myPermissions}
             onBack={() => setScreen("module")}
           />
         )}
@@ -597,9 +625,10 @@ function MenuCard({ item, onPress }) {
   );
 }
 
-function MenuPage({ module, page, onBack }) {
+function MenuPage({ module, page, account, myPermissions, onBack }) {
+  const perms = getMobileScreenPermissions(myPermissions, account?.role, page.id);
   if (page.id.startsWith("hrms-")) {
-    return <HrmsScreen page={page} onBack={onBack} />;
+    return <HrmsScreen page={page} perms={perms} onBack={onBack} />;
   }
   if (page.id === "lms-student-doubts") {
     return <DoubtScreen role="Teacher" onBack={onBack} />;
@@ -611,7 +640,7 @@ function MenuPage({ module, page, onBack }) {
     return <RolePermissionsScreen onBack={onBack} />;
   }
   if (page.id === "user-accounts") {
-    return <StaffCreateScreen mode="user" onBack={onBack} />;
+    return <StaffCreateScreen mode="user" perms={perms} onBack={onBack} />;
   }
   if (page.id === "auto-timetable-generation") {
     return <TimetableScreen onBack={onBack} />;
@@ -619,10 +648,10 @@ function MenuPage({ module, page, onBack }) {
   if (page.id === "recorded-lessons") {
     return <RecordedLessonsScreen page={page} onBack={onBack} />;
   }
-  return <RecordManager module={page} parentModule={module} onBack={onBack} />;
+  return <RecordManager module={page} parentModule={module} perms={perms} onBack={onBack} />;
 }
 
-function RecordManager({ module, parentModule, onBack }) {
+function RecordManager({ module, parentModule, perms, onBack }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -630,6 +659,9 @@ function RecordManager({ module, parentModule, onBack }) {
   const [editing, setEditing] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
   const [values, setValues] = useState({});
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(8);
   const [saving, setSaving] = useState(false);
 
   async function loadRecords() {
@@ -712,18 +744,22 @@ function RecordManager({ module, parentModule, onBack }) {
     ]);
   }
 
+  const filtered = records.filter((record) =>
+    `${record.title} ${Object.values(record.fields || {}).join(" ")}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
   return (
     <PageScroll>
       <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {parentModule.label}</Text></Pressable>
       <Text style={styles.eyebrow}>{parentModule.label.toUpperCase()} · WORKSPACE</Text>
       <Text style={styles.pageTitle}>{module.label}</Text>
       <Text style={styles.bodyText}>Create, review, and update this module's records.</Text>
-      {module.id.startsWith("roles-") || module.id.startsWith("user-") ? (
-        <NoticeCard title="Demo configuration only" body="These records do not provision real accounts or enforce permissions on the API." />
-      ) : null}
       {!!notice && <Text style={styles.successText}>{notice}</Text>}
       {!!error && <ErrorCard error={error} onRetry={loadRecords} />}
-      {formOpen ? (
+      {formOpen && (editing ? (!perms || perms.canEdit) : (!perms || perms.canCreate)) ? (
         <View style={styles.panel}>
           <Text style={styles.sectionTitle}>{editing ? "Edit record" : "New record"}</Text>
           {module.fields.map((field) => (
@@ -739,18 +775,40 @@ function RecordManager({ module, parentModule, onBack }) {
             <PrimaryButton label={saving ? "Saving…" : "Save record"} disabled={saving} onPress={saveRecord} />
           </View>
         </View>
-      ) : (
+      ) : (!perms || perms.canCreate) ? (
         <PrimaryButton label="+  Add record" onPress={createRecord} />
-      )}
+      ) : null}
       <View style={styles.recordsHeader}>
-        <Text style={styles.sectionTitle}>Saved records</Text>
+        <Text style={styles.sectionTitle}>Saved records ({filtered.length})</Text>
         <Pressable onPress={loadRecords}><Text style={styles.textButtonLabel}>Refresh</Text></Pressable>
       </View>
-      {loading ? <Text style={styles.bodyText}>Loading records…</Text> : records.length === 0 ? (
-        <EmptyCard message="No records yet. Add the first record to get started." />
-      ) : records.map((record) => (
-        <RecordCard key={record.id || record.Id || record._id || record.title} record={record} module={module} onEdit={editRecord} onDelete={deleteRecord} />
+      <TextInput
+        value={search}
+        onChangeText={(text) => { setSearch(text); setPage(1); }}
+        placeholder={`Search ${module.label.toLowerCase()}...`}
+        placeholderTextColor="#9aa69e"
+        style={styles.searchBox}
+      />
+      {loading ? <Text style={styles.bodyText}>Loading records…</Text> : filtered.length === 0 ? (
+        <EmptyCard message={records.length ? "No records match your search." : "No records yet. Add the first record to get started."} />
+      ) : paged.map((record) => (
+        <RecordCard
+          key={record.id || record.Id || record._id || record.title}
+          record={record}
+          module={module}
+          canEdit={!perms || perms.canEdit}
+          canDelete={!perms || perms.canDelete}
+          onEdit={editRecord}
+          onDelete={deleteRecord}
+        />
       ))}
+      {filtered.length > pageSize ? (
+        <View style={styles.paginationBar}>
+          <SecondaryButton label="Previous" disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
+          <Text style={styles.pageLabel}>Page {currentPage} of {totalPages}</Text>
+          <SecondaryButton label="Next" disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
+        </View>
+      ) : null}
     </PageScroll>
   );
 }
@@ -1052,117 +1110,7 @@ function RolePermissionsScreen({ onBack }) {
   );
 }
 
-function AccountManagementScreen({ onBack }) {
-  const [accounts, setAccounts] = useState([]);
-  const [branches, setBranches] = useState([]);
-  const [values, setValues] = useState({
-    username: "",
-    displayName: "",
-    password: "",
-    role: "Teacher",
-    grade: "",
-    section: "",
-    branchCode: "",
-  });
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  async function loadAccounts() {
-    setLoading(true);
-    setError("");
-    try {
-      const [data, contextData] = await Promise.all([
-        apiRequest("/api/auth/accounts"),
-        apiRequest("/api/erp/context").catch(() => null),
-      ]);
-      setAccounts(Array.isArray(data) ? data : []);
-      if (contextData?.branches) setBranches(contextData.branches);
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => { loadAccounts(); }, []);
-
-  async function createAccount() {
-    setSaving(true);
-    setError("");
-    try {
-      await apiRequest("/api/auth/accounts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
-      });
-      setValues({ username: "", displayName: "", password: "", role: "Teacher", grade: "", section: "", branchCode: "" });
-      await loadAccounts();
-      Alert.alert("Account created", "Share the login details with the staff member or student securely.");
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <PageScroll>
-      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  User & Access Management</Text></Pressable>
-      <Text style={styles.eyebrow}>USER & ACCESS · SCHOOL ACCOUNTS</Text>
-      <Text style={styles.pageTitle}>Create a school login</Text>
-      <NoticeCard title="Secure account setup" body="Create staff and student accounts here. Passwords are stored as salted hashes; this screen never lists passwords." />
-      <FieldInput label="Login name" value={values.username} onChangeText={(text) => setValues((current) => ({ ...current, username: text }))} />
-      <FieldInput label="Full name" value={values.displayName} onChangeText={(text) => setValues((current) => ({ ...current, displayName: text }))} />
-      <FieldInput label="Temporary password (12+ characters)" value={values.password} onChangeText={(text) => setValues((current) => ({ ...current, password: text }))} secureTextEntry />
-      <Text style={styles.inputLabel}>Account role</Text>
-      <View style={styles.optionWrap}>
-        {["Principal", "Teacher", "Accountant", "Librarian", "Student", "HRMS", "LMS", "Transport"].map((role) => (
-          <Choice key={role} label={role} active={values.role === role} onPress={() => setValues((current) => ({ ...current, role }))} />
-        ))}
-      </View>
-      {branches.length > 0 && (
-        <>
-          <Text style={styles.inputLabel}>Assigned branch (for attendance geofence)</Text>
-          <View style={styles.optionWrap}>
-            <Choice label="Default school" active={!values.branchCode} onPress={() => setValues((current) => ({ ...current, branchCode: "" }))} />
-            {branches.map((branch) => {
-              const code = (branch.code || branch.name).trim();
-              return (
-                <Choice
-                  key={code}
-                  label={branch.code ? `${branch.code} · ${branch.name}` : branch.name}
-                  active={values.branchCode === code}
-                  onPress={() => setValues((current) => ({ ...current, branchCode: code }))}
-                />
-              );
-            })}
-          </View>
-        </>
-      )}
-      {["Student", "Teacher"].includes(values.role) && (
-        <View style={styles.fieldRow}>
-          <FieldInput style={styles.fieldRowItem} label="Grade" value={values.grade} onChangeText={(text) => setValues((current) => ({ ...current, grade: text }))} />
-          <FieldInput style={styles.fieldRowItem} label="Section" value={values.section} onChangeText={(text) => setValues((current) => ({ ...current, section: text }))} />
-        </View>
-      )}
-      {!!error && <ErrorCard error={error} onRetry={loadAccounts} />}
-      <PrimaryButton label={saving ? "Creating account…" : "Create account"} disabled={saving} onPress={createAccount} />
-      <View style={styles.recordsHeader}>
-        <Text style={styles.sectionTitle}>School accounts</Text>
-        <Pressable onPress={loadAccounts}><Text style={styles.textButtonLabel}>Refresh</Text></Pressable>
-      </View>
-      {loading ? <Text style={styles.bodyText}>Loading accounts…</Text> : accounts.map((account) => (
-        <View key={account.id} style={styles.recordCard}>
-          <Text style={styles.recordTitle}>{account.displayName} · {account.role}{account.isActive === false ? " (Waiting approval)" : ""}</Text>
-          <Text style={styles.recordDetail}>@{account.username}{account.grade ? ` · Grade ${account.grade} ${account.section || ""}` : ""}{account.branchCode ? ` · Branch ${account.branchCode}` : ""}</Text>
-        </View>
-      ))}
-    </PageScroll>
-  );
-}
-
-function RecordCard({ record, module, onEdit, onDelete }) {
+function RecordCard({ record, module, canEdit = true, canDelete = true, onEdit, onDelete }) {
   const fields = module.fields.filter((field) => record.fields?.[field.name]).slice(0, 3);
   return (
     <View style={styles.recordCard}>
@@ -1172,16 +1120,21 @@ function RecordCard({ record, module, onEdit, onDelete }) {
           <Text style={styles.recordDetailStrong}>{field.label}: </Text>{record.fields[field.name]}
         </Text>
       ))}
-      <View style={styles.recordActions}>
-        <Pressable onPress={() => onEdit(record)}><Text style={styles.textButtonLabel}>Edit</Text></Pressable>
-        <Pressable onPress={() => onDelete(record)}><Text style={styles.dangerLabel}>Delete</Text></Pressable>
-      </View>
+      {(canEdit || canDelete) ? (
+        <View style={styles.recordActions}>
+          {canEdit ? <Pressable onPress={() => onEdit(record)}><Text style={styles.textButtonLabel}>Edit</Text></Pressable> : null}
+          {canDelete ? <Pressable onPress={() => onDelete(record)}><Text style={styles.dangerLabel}>Delete</Text></Pressable> : null}
+        </View>
+      ) : null}
     </View>
   );
 }
 
 function AuditScreen({ moduleId, onBack }) {
   const [records, setRecords] = useState([]);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(8);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   async function load() {
@@ -1197,21 +1150,43 @@ function AuditScreen({ moduleId, onBack }) {
     }
   }
   useEffect(() => { load(); }, [moduleId]);
+
+  const filtered = records.filter((record) =>
+    `${record.title} ${Object.values(record.fields || {}).join(" ")}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
   return (
     <PageScroll>
       <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  User & Access Management</Text></Pressable>
       <Text style={styles.eyebrow}>USER & ACCESS · SECURITY</Text>
       <Text style={styles.pageTitle}>Login history & audit logs</Text>
-      <NoticeCard title="Read-only security history" body="Audit event capture is not connected. This screen only displays records from a future backend audit service." />
+      <NoticeCard title="Live security audit history" body="Tracks user logins, failed logins, password views, account deactivations, approvals, and permission/branch updates." />
+      <TextInput
+        value={search}
+        onChangeText={(text) => { setSearch(text); setPage(1); }}
+        placeholder="Search user, event or status..."
+        placeholderTextColor="#9aa69e"
+        style={styles.searchBox}
+      />
       {!!error && <ErrorCard error={error} onRetry={load} />}
-      {loading ? <Text style={styles.bodyText}>Loading audit events…</Text> : records.length === 0 ? (
-        <EmptyCard message="No audit events have been recorded." />
-      ) : records.map((record) => (
+      {loading ? <Text style={styles.bodyText}>Loading audit events…</Text> : filtered.length === 0 ? (
+        <EmptyCard message={records.length ? "No audit events match your search." : "No audit events have been recorded."} />
+      ) : paged.map((record) => (
         <View key={record.id || record.Id || record.title} style={styles.recordCard}>
           <Text style={styles.recordTitle}>{record.fields?.eventType || record.title || "Audit event"}</Text>
           {["timestamp", "userName", "branchIp", "status", "details"].map((key) => record.fields?.[key] ? <Text key={key} style={styles.recordDetail}>{key}: {record.fields[key]}</Text> : null)}
         </View>
       ))}
+      {filtered.length > pageSize ? (
+        <View style={styles.paginationBar}>
+          <SecondaryButton label="Previous" disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
+          <Text style={styles.pageLabel}>Page {currentPage} of {totalPages}</Text>
+          <SecondaryButton label="Next" disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
+        </View>
+      ) : null}
     </PageScroll>
   );
 }

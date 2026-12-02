@@ -161,6 +161,8 @@ const styles = StyleSheet.create({
   thumbRow: { flexDirection: "row", gap: 12, marginTop: 8, marginBottom: 4 },
   thumbCard: { alignItems: "center", padding: 6, borderRadius: 10, borderWidth: 1, borderColor: "#dce5de", backgroundColor: "#f8faf8" },
   thumbImage: { width: 64, height: 64, borderRadius: 8, backgroundColor: "#eaf4ef" },
+  pdfThumbBox: { width: 64, height: 64, borderRadius: 8, backgroundColor: "#e8f2ed", borderWidth: 1, borderColor: "#c9ddd1", alignItems: "center", justifyContent: "center" },
+  pdfThumbLabel: { fontSize: 13, fontWeight: "800", color: "#216653" },
   thumbCaption: { fontSize: 9, color: "#315742", fontWeight: "700", marginTop: 4 },
   actionChipRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: "#edf0ed" },
   actionChip: { paddingVertical: 6, paddingHorizontal: 11, borderRadius: 8, borderWidth: 1, borderColor: "#d5e2d8", backgroundColor: "#f6faf7" },

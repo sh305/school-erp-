@@ -26,7 +26,8 @@ public interface IAccountService
         string? password,
         string? grade,
         string? section,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? branchCode = null);
     Task<(AccountResponse? Account, string? Error, int StatusCode)> SetDeactivatedAsync(
         string accountId,
         bool isDeactivated,
@@ -170,7 +171,8 @@ public sealed class AccountService(IMongoDatabase database, IConfiguration confi
         string? password,
         string? grade,
         string? section,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? branchCode = null)
     {
         var existing = await _accounts.Find(item => item.Id == accountId).FirstOrDefaultAsync(cancellationToken);
         if (existing is null)
@@ -194,6 +196,7 @@ public sealed class AccountService(IMongoDatabase database, IConfiguration confi
             Builders<AuthAccount>.Update.Set(item => item.Role, role),
             Builders<AuthAccount>.Update.Set(item => item.Grade, NormalizeOptional(grade)),
             Builders<AuthAccount>.Update.Set(item => item.Section, NormalizeOptional(section)),
+            Builders<AuthAccount>.Update.Set(item => item.BranchCode, NormalizeBranch(branchCode)),
         };
 
         if (!string.IsNullOrEmpty(password))
@@ -288,27 +291,14 @@ public sealed class AccountService(IMongoDatabase database, IConfiguration confi
             return (null, "Password reveal is not available for this account yet. Edit the user and save a new password.", StatusCodes.Status404NotFound);
         }
 
-        var now = DateTime.UtcNow;
-        await _erpRecords.InsertOneAsync(
-            new ErpRecord
-            {
-                ModuleId = "security-audit-logs",
-                BranchCode = account.BranchCode ?? string.Empty,
-                Title = $"Password viewed for @{account.Username}",
-                Status = "Recorded",
-                Fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-                {
-                    ["timestamp"] = now.ToString("yyyy-MM-dd HH:mm:ss 'UTC'"),
-                    ["userName"] = viewerUsername,
-                    ["eventType"] = "Password View",
-                    ["branchIp"] = account.BranchCode ?? "ALL",
-                    ["status"] = "Recorded",
-                    ["details"] = $"Administrator viewed password of @{account.Username}."
-                },
-                CreatedAtUtc = now,
-                UpdatedAtUtc = now
-            },
-            cancellationToken: cancellationToken);
+        await SecurityAuditLogger.WriteAsync(
+            database,
+            viewerUsername,
+            "Password View",
+            "Recorded",
+            $"Administrator viewed password of @{account.Username}.",
+            account.BranchCode ?? "ALL",
+            cancellationToken);
 
         return (new RevealPasswordResponse(account.Username, password), null, StatusCodes.Status200OK);
     }
