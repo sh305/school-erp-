@@ -45,6 +45,8 @@ public sealed class AccountService(IMongoDatabase database, IConfiguration confi
     private readonly IMongoCollection<AuthAccount> _accounts = database.GetCollection<AuthAccount>("accounts");
     private readonly IMongoCollection<AuthSession> _sessions = database.GetCollection<AuthSession>("authSessions");
     private readonly IMongoCollection<ErpRecord> _erpRecords = database.GetCollection<ErpRecord>("erpRecords");
+    private readonly IMongoCollection<TeacherProfile> _profiles = database.GetCollection<TeacherProfile>("teacherProfiles");
+    private readonly IMongoCollection<SchoolNotification> _notifications = database.GetCollection<SchoolNotification>("schoolNotifications");
 
     public async Task<LoginResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken) =>
         (await AttemptLoginAsync(request, cancellationToken)).Session;
@@ -239,6 +241,29 @@ public sealed class AccountService(IMongoDatabase database, IConfiguration confi
         if (isDeactivated)
         {
             await _sessions.DeleteManyAsync(item => item.AccountId == accountId, cancellationToken);
+            await _notifications.UpdateManyAsync(
+                item => item.Type == "TeacherProfileSubmitted" && item.RelatedId == accountId && !item.IsRead,
+                Builders<SchoolNotification>.Update.Set(item => item.IsRead, true),
+                cancellationToken: cancellationToken);
+        }
+        else if (updated is not null)
+        {
+            var pendingProfile = await _profiles
+                .Find(item => item.AccountId == accountId && item.Status == "Pending")
+                .FirstOrDefaultAsync(cancellationToken);
+            if (pendingProfile is not null)
+            {
+                var pendingTotal = await HrmsService.CountActivePendingApprovalsAsync(database, cancellationToken);
+                await _notifications.InsertOneAsync(
+                    new SchoolNotification
+                    {
+                        Type = "TeacherProfileSubmitted",
+                        Message = $"{pendingProfile.Name} ({updated.Role}) is waiting for approval ({pendingTotal} pending).",
+                        RelatedId = accountId,
+                        CreatedAtUtc = DateTime.UtcNow
+                    },
+                    cancellationToken: cancellationToken);
+            }
         }
 
         return updated is null

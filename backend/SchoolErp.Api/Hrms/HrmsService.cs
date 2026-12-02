@@ -244,13 +244,51 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
         return profile is null ? null : ToResponse(profile);
     }
 
+    public static async Task<int> CountActivePendingApprovalsAsync(
+        IMongoDatabase database,
+        CancellationToken cancellationToken)
+    {
+        var deactivatedIds = (await database.GetCollection<AuthAccount>("accounts")
+                .Find(a => a.IsDeactivated)
+                .Project(a => a.Id)
+                .ToListAsync(cancellationToken))
+            .Where(id => !string.IsNullOrEmpty(id))
+            .ToHashSet(StringComparer.Ordinal);
+
+        var pendingProfiles = await database.GetCollection<TeacherProfile>("teacherProfiles")
+            .Find(item => item.Status == "Pending")
+            .Project(item => item.AccountId)
+            .ToListAsync(cancellationToken);
+
+        return pendingProfiles.Count(accountId => !deactivatedIds.Contains(accountId));
+    }
+
     public async Task<IReadOnlyList<TeacherProfileResponse>> GetPendingProfilesAsync(CancellationToken cancellationToken)
     {
         var profiles = await _profiles.Find(item => item.Status == "Pending")
             .SortByDescending(item => item.SubmittedAtUtc)
             .Limit(300)
             .ToListAsync(cancellationToken);
-        return profiles.Select(profile => ToResponse(profile)).ToArray();
+
+        if (profiles.Count == 0)
+        {
+            return [];
+        }
+
+        var accountIds = profiles.Select(p => p.AccountId).Distinct().ToArray();
+        var deactivatedIds = (await _accounts.Find(
+                Builders<AuthAccount>.Filter.And(
+                    Builders<AuthAccount>.Filter.In(a => a.Id, accountIds),
+                    Builders<AuthAccount>.Filter.Eq(a => a.IsDeactivated, true)))
+                .Project(a => a.Id)
+                .ToListAsync(cancellationToken))
+            .Where(id => !string.IsNullOrEmpty(id))
+            .ToHashSet(StringComparer.Ordinal);
+
+        return profiles
+            .Where(profile => !deactivatedIds.Contains(profile.AccountId))
+            .Select(profile => ToResponse(profile))
+            .ToArray();
     }
 
     public async Task<IReadOnlyList<TeacherProfileResponse>> GetAllProfilesAsync(
@@ -628,7 +666,7 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
                 new ReplaceOptions { IsUpsert = true },
                 cancellationToken);
             profileSaved = true;
-            var pendingTotal = await _profiles.CountDocumentsAsync(item => item.Status == "Pending", cancellationToken: cancellationToken);
+            var pendingTotal = await CountActivePendingApprovalsAsync(database, cancellationToken);
             await AddNotificationAsync(
                 "TeacherProfileSubmitted",
                 $"{profile.Name} ({resolvedRole ?? "Staff"}) is waiting for approval ({pendingTotal} pending).",
@@ -663,6 +701,11 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
         var profile = await _profiles.Find(item => item.AccountId == accountId && item.Status == "Pending")
             .FirstOrDefaultAsync(cancellationToken);
         if (profile is null)
+        {
+            return null;
+        }
+        var account = await _accounts.Find(item => item.Id == accountId).FirstOrDefaultAsync(cancellationToken);
+        if (account is { IsDeactivated: true })
         {
             return null;
         }
@@ -1034,9 +1077,7 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
             })
             .ToArray();
 
-        var pendingApprovalsCount = (int)await _profiles.CountDocumentsAsync(
-            item => item.Status == "Pending",
-            cancellationToken: cancellationToken);
+        var pendingApprovalsCount = await CountActivePendingApprovalsAsync(database, cancellationToken);
 
         return new HrmsDashboardResponse(
             todayDate,
@@ -1239,12 +1280,22 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
 
     public async Task<IReadOnlyList<SchoolNotificationResponse>> GetNotificationsAsync(CancellationToken cancellationToken)
     {
+        var deactivatedIds = (await _accounts.Find(a => a.IsDeactivated)
+                .Project(a => a.Id)
+                .ToListAsync(cancellationToken))
+            .Where(id => !string.IsNullOrEmpty(id))
+            .ToHashSet(StringComparer.Ordinal);
+
         var records = await _notifications.Find(item => !item.IsRead)
             .SortByDescending(item => item.CreatedAtUtc)
             .Limit(200)
             .ToListAsync(cancellationToken);
-        return records.Select(item => new SchoolNotificationResponse(
-            item.Id!, item.Type, item.Message, item.RelatedId, new DateTimeOffset(item.CreatedAtUtc, TimeSpan.Zero), item.IsRead)).ToArray();
+
+        return records
+            .Where(item => string.IsNullOrEmpty(item.RelatedId) || !deactivatedIds.Contains(item.RelatedId))
+            .Select(item => new SchoolNotificationResponse(
+                item.Id!, item.Type, item.Message, item.RelatedId, new DateTimeOffset(item.CreatedAtUtc, TimeSpan.Zero), item.IsRead))
+            .ToArray();
     }
 
     public async Task<bool> MarkNotificationReadAsync(string notificationId, CancellationToken cancellationToken)

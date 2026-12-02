@@ -137,8 +137,7 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         .ToList();
 
     var studentCount = matchingRecords.Count(r => r.ModuleId == "student-directory");
-    var pendingApprovalsCount = (int)await database.GetCollection<TeacherProfile>("teacherProfiles")
-        .CountDocumentsAsync(p => p.Status == "Pending", cancellationToken: cancellationToken);
+    var pendingApprovalsCount = await HrmsService.CountActivePendingApprovalsAsync(database, cancellationToken);
 
     return Results.Ok(new
     {
