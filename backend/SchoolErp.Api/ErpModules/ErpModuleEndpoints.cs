@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using MongoDB.Bson;
+using MongoDB.Driver;
 
 public static class ErpModuleEndpoints
 {
@@ -19,10 +20,11 @@ public static class ErpScreenEndpointMapper
         endpoints.MapGet(route, async Task<IResult> (
             HttpContext httpContext,
             ClaimsPrincipal user,
+            IMongoDatabase database,
             IServiceProvider services,
             CancellationToken cancellationToken) =>
         {
-            if (!ErpRecordAuthorization.CanReadModule(user, moduleId))
+            if (!await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, moduleId, "canView", cancellationToken))
             {
                 return Results.Forbid();
             }
@@ -31,13 +33,17 @@ public static class ErpScreenEndpointMapper
             var service = (IErpScreenService)services.GetRequiredService(serviceType);
             var records = (await service.GetRecordsAsync(cancellationToken, branchCode)).ToList();
             if (!ErpRecordAuthorization.IsSchoolAdministrator(user) &&
-                (user.IsInRole("Student") || user.IsInRole("Teacher")))
+                (user.IsInRole("Student") || user.IsInRole("Teacher")) &&
+                moduleId.StartsWith("lms-", StringComparison.Ordinal))
             {
                 var grade = user.FindFirstValue("grade");
                 var section = user.FindFirstValue("section");
-                records = records.Where(record =>
-                    ErpRecordAuthorization.FieldMatches(record, "grade", grade) &&
-                    ErpRecordAuthorization.FieldMatches(record, "section", section)).ToList();
+                if (!string.IsNullOrWhiteSpace(grade) && !string.IsNullOrWhiteSpace(section))
+                {
+                    records = records.Where(record =>
+                        ErpRecordAuthorization.FieldMatches(record, "grade", grade) &&
+                        ErpRecordAuthorization.FieldMatches(record, "section", section)).ToList();
+                }
             }
 
             if (user.IsInRole("Student") && moduleId == "lms-quizzes")
@@ -65,10 +71,11 @@ public static class ErpScreenEndpointMapper
             HttpContext httpContext,
             SaveErpRecordRequest request,
             ClaimsPrincipal user,
+            IMongoDatabase database,
             IServiceProvider services,
             CancellationToken cancellationToken) =>
         {
-            if (!ErpRecordAuthorization.CanManageLmsModule(user, moduleId))
+            if (!await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, moduleId, "canCreate", cancellationToken))
             {
                 return Results.Forbid();
             }
@@ -96,10 +103,11 @@ public static class ErpScreenEndpointMapper
             string id,
             SaveErpRecordRequest request,
             ClaimsPrincipal user,
+            IMongoDatabase database,
             IServiceProvider services,
             CancellationToken cancellationToken) =>
         {
-            if (!ErpRecordAuthorization.CanManageLmsModule(user, moduleId))
+            if (!await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, moduleId, "canEdit", cancellationToken))
             {
                 return Results.Forbid();
             }
@@ -131,10 +139,11 @@ public static class ErpScreenEndpointMapper
         endpoints.MapDelete($"{route}/{{id}}", async Task<IResult> (
             string id,
             ClaimsPrincipal user,
+            IMongoDatabase database,
             IServiceProvider services,
             CancellationToken cancellationToken) =>
         {
-            if (!ErpRecordAuthorization.CanManageLmsModule(user, moduleId))
+            if (!await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, moduleId, "canDelete", cancellationToken))
             {
                 return Results.Forbid();
             }

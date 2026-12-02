@@ -39,7 +39,9 @@ public sealed record TeacherProfileResponse(
     string? IdProofFileId,
     DateTimeOffset SubmittedAt,
     string? ReviewNote,
-    string? BranchCode = null);
+    string? BranchCode = null,
+    string? Username = null,
+    string? Role = null);
 
 /// <summary>Principal's decision on a teacher profile or leave request.</summary>
 public sealed record ReviewDecisionRequest(string Decision, string? Note);
@@ -193,6 +195,8 @@ public sealed class TeacherProfile
     public required string Address { get; set; }
     public string IdProofType { get; set; } = string.Empty;
     public string IdProofNumber { get; set; } = string.Empty;
+    public string? Username { get; set; }
+    public string? Role { get; set; }
     public string? BranchCode { get; set; }
     public required string Status { get; set; }
     public string? PhotoFileId { get; set; }

@@ -328,6 +328,58 @@ function buildDynamicOptions(erpContext) {
   return options;
 }
 
+function hasDefaultRoleMenuAccess(role, menuId) {
+  if (!role || role === "SuperAdmin" || role === "Principal") return true;
+  if (role === "Student") return menuId.startsWith("lms-");
+  if (role === "Teacher") return menuId.startsWith("lms-");
+  if (role === "Accountant") {
+    return menuId.startsWith("fee-") || menuId.startsWith("dues-") || menuId === "scholarships" || menuId === "expenses";
+  }
+  if (role === "Librarian") return menuId.startsWith("library-");
+  if (role === "HRMS") {
+    return ["employees", "departments-designations", "leave-requests", "salary-structures", "payroll-processing"].includes(menuId)
+      || menuId.startsWith("attendance");
+  }
+  if (role === "LMS") {
+    return menuId.startsWith("lms-") || ["classes-sections", "subjects", "study-materials", "homework-assignments", "question-bank", "examinations", "exam-results"].includes(menuId);
+  }
+  if (role === "Transport") return menuId.startsWith("transport-");
+  return false;
+}
+
+function canViewErpMenu(myPermissions, role, menuId) {
+  if (!menuId) return false;
+  if (menuId === "dashboard") return true;
+  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
+  if (myPermissions?.hasCustomPermissions) {
+    return (myPermissions.permissions || []).some(
+      (entry) => entry.canView && (entry.menuId === menuId || entry.permissionKey?.endsWith(`:${menuId}`)),
+    );
+  }
+  return hasDefaultRoleMenuAccess(role, menuId);
+}
+
+function filterErpNavigation(navigation, myPermissions, role) {
+  const filterItems = (items = []) => items.flatMap((item) => {
+    if (item.children?.length) {
+      const visibleChildren = filterItems(item.children);
+      return visibleChildren.length ? [{ ...item, children: visibleChildren }] : [];
+    }
+    return canViewErpMenu(myPermissions, role, item.id) ? [item] : [];
+  });
+  return navigation
+    .map((group) => ({ ...group, items: filterItems(group.items) }))
+    .filter((group) => group.items.length > 0);
+}
+
+function canAccessErpModuleCard(moduleId, myPermissions, role) {
+  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
+  const filtered = filterErpNavigation(getErpNavigation(moduleId), myPermissions, role);
+  return filtered.some((group) => group.items.some((item) =>
+    item.children?.length ? item.children.some((child) => child.id !== "dashboard") : item.id !== "dashboard",
+  ));
+}
+
 function App() {
   const [view, setView] = useState("public");
   const [role, setRole] = useState("Admin");
@@ -336,12 +388,17 @@ function App() {
   const [showAdmission, setShowAdmission] = useState(false);
   const [activeBranch, setActiveBranch] = useState(() => getActiveBranchCode());
   const [erpContext, setErpContext] = useState(null);
+  const [myPermissions, setMyPermissions] = useState(null);
   const [initialScreenLabel, setInitialScreenLabel] = useState("");
 
   async function refreshErpContext() {
     try {
-      const data = await readApiResponse(await apiFetch("/api/erp/context"));
-      setErpContext(data);
+      const [contextData, permissionsData] = await Promise.all([
+        readApiResponse(await apiFetch("/api/erp/context")),
+        readApiResponse(await apiFetch("/api/auth/my-permissions")).catch(() => null),
+      ]);
+      setErpContext(contextData);
+      if (permissionsData) setMyPermissions(permissionsData);
     } catch {
       // Context is optional; fallback labels remain active if unreachable.
     }
@@ -354,12 +411,13 @@ function App() {
       .then(readApiResponse)
       .then((currentAccount) => {
         setAccount(currentAccount);
-        setErpAuthenticated(["SuperAdmin", "Principal"].includes(currentAccount.role));
+        setErpAuthenticated(Boolean(currentAccount?.role && currentAccount.role !== "Student"));
       })
       .catch(() => {
         window.sessionStorage.removeItem(ERP_TOKEN_KEY);
         setAccount(null);
         setErpAuthenticated(false);
+        setMyPermissions(null);
       });
   }, []);
 
@@ -368,6 +426,7 @@ function App() {
       refreshErpContext();
     } else {
       setErpContext(null);
+      setMyPermissions(null);
     }
   }, [erpAuthenticated]);
 
@@ -385,7 +444,7 @@ function App() {
   function completeLogin(session) {
     window.sessionStorage.setItem(ERP_TOKEN_KEY, session.accessToken);
     setAccount(session.user);
-    setErpAuthenticated(["SuperAdmin", "Principal"].includes(session.user.role));
+    setErpAuthenticated(Boolean(session.user?.role && session.user.role !== "Student"));
     setRole(session.user.role);
   }
 
@@ -398,6 +457,7 @@ function App() {
       window.sessionStorage.removeItem(ERP_TOKEN_KEY);
       setAccount(null);
       setErpAuthenticated(false);
+      setMyPermissions(null);
       setView("public");
     }
   }
@@ -430,6 +490,7 @@ function App() {
     <ModuleLauncher
       account={account}
       erpContext={erpContext}
+      myPermissions={myPermissions}
       activeBranch={activeBranch}
       onChangeBranch={changeBranch}
       onSelect={(moduleId, screenLabel = "") => {
@@ -444,6 +505,7 @@ function App() {
       initialScreenLabel={initialScreenLabel}
       account={account}
       erpContext={erpContext}
+      myPermissions={myPermissions}
       activeBranch={activeBranch}
       onChangeBranch={changeBranch}
       onContextChanged={refreshErpContext}
@@ -542,11 +604,12 @@ function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
   );
 }
 
-function ModuleLauncher({ account, erpContext, activeBranch, onChangeBranch, onSelect, onLogout }) {
+function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onChangeBranch, onSelect, onLogout }) {
   const [showAddons, setShowAddons] = useState(true);
   const schoolName = erpContext?.school?.name || "Greenfield Academy";
   const branches = erpContext?.branches || [];
   const checklist = erpContext?.checklist || {};
+  const isPrincipalOrAdmin = ["SuperAdmin", "Principal"].includes(account?.role);
   const steps = [
     { done: checklist.hasProfile && checklist.hasBranch, label: "1. School profile & branches", moduleId: "setup", screen: "Branches / campuses" },
     { done: checklist.hasSession && checklist.hasClasses, label: "2. Academic year & classes", moduleId: "setup", screen: "Classes & sections" },
@@ -554,7 +617,8 @@ function ModuleLauncher({ account, erpContext, activeBranch, onChangeBranch, onS
     { done: checklist.hasStudents, label: "4. Enroll students", moduleId: "admissions", screen: "Student directory" },
   ];
   const completedSteps = steps.filter((step) => step.done).length;
-  const visibleCards = showAddons ? erpModuleCards : erpModuleCards.filter((card) => !card.optional);
+  const visibleCards = (showAddons ? erpModuleCards : erpModuleCards.filter((card) => !card.optional))
+    .filter((card) => !card.disabled && canAccessErpModuleCard(card.id, myPermissions, account?.role));
 
   return (
     <main className="erp-gateway module-launcher">
@@ -579,7 +643,7 @@ function ModuleLauncher({ account, erpContext, activeBranch, onChangeBranch, onS
         <p className="eyebrow">{schoolName.toUpperCase()} · {erpContext?.activeSession || "2025-26"}</p>
         <h1>Choose a module to get started.</h1>
         <p className="welcome-subtitle">Simple, step-by-step modules designed for single or multi-branch schools.</p>
-        {erpContext?.pendingApprovalsCount > 0 && (
+        {isPrincipalOrAdmin && erpContext?.pendingApprovalsCount > 0 && (
           <button
             type="button"
             className="approval-alert-banner"
@@ -587,8 +651,8 @@ function ModuleLauncher({ account, erpContext, activeBranch, onChangeBranch, onS
           >
             <Bell size={16} />
             <span>
-              <strong>{erpContext.pendingApprovalsCount} teacher{erpContext.pendingApprovalsCount === 1 ? "" : "s"} waiting for approval</strong>
-              <small>Click to open Verify teachers and approve or reject profiles.</small>
+              <strong>{erpContext.pendingApprovalsCount} user{erpContext.pendingApprovalsCount === 1 ? "" : "s"} waiting for approval</strong>
+              <small>Click to open Verify teachers and approve or reject accounts.</small>
             </span>
             <ArrowRight size={16} />
           </button>
@@ -991,6 +1055,7 @@ function ErpWorkspace({
   initialScreenLabel,
   account,
   erpContext,
+  myPermissions,
   activeBranch,
   onChangeBranch,
   onContextChanged,
@@ -1002,7 +1067,8 @@ function ErpWorkspace({
   const [menuOpen, setMenuOpen] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState({});
   const module = erpModuleCards.find((entry) => entry.id === moduleId);
-  const navigation = getErpNavigation(moduleId);
+  const navigation = filterErpNavigation(getErpNavigation(moduleId), myPermissions, account?.role);
+  const isPrincipalOrAdmin = ["SuperAdmin", "Principal"].includes(account?.role);
   const schoolName = erpContext?.school?.name || "Greenfield Academy";
   const branches = erpContext?.branches || [];
   const dynamicOptions = buildDynamicOptions(erpContext);
@@ -1055,7 +1121,7 @@ function ErpWorkspace({
           </div>
           <button className="profile-button" onClick={onLogout}>
             <span className="avatar avatar-admin">{(account?.displayName || account?.username || "SA").slice(0, 2).toUpperCase()}</span>
-            <span className="profile-copy"><strong>{account?.username || "super_admin"}</strong><small>Administrator · Sign out</small></span>
+            <span className="profile-copy"><strong>{account?.username || "super_admin"}</strong><small>{account?.role || "Administrator"} · Sign out</small></span>
             <LogOut size={16} />
           </button>
         </div>
@@ -1065,7 +1131,7 @@ function ErpWorkspace({
         <header className="topbar">
           <div className="breadcrumb"><button className="mobile-menu-open icon-button" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><span>{module?.label ?? "ERP"}</span><ChevronRight size={14} /><strong>{active === "Dashboard" ? "Overview" : active}</strong></div>
           <div className="top-actions">
-            {erpContext?.pendingApprovalsCount > 0 && (
+            {isPrincipalOrAdmin && erpContext?.pendingApprovalsCount > 0 && (
               <button
                 type="button"
                 className="approval-topbar-pill"
@@ -1204,7 +1270,7 @@ function ModulePage({ title, moduleId, erpContext, activeBranch, dynamicOptions,
     return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
   if (moduleId === "user-management" && module.id === "user-accounts") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Staff user directory</strong><span>Create staff user profiles and assign their home branch and role.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
+    return <StaffProfilesPage mode="user" activeBranch={activeBranch} onContextChanged={onContextChanged} />;
   }
   if (moduleId === "user-management" && module.id === "user-branch-access") {
     return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
@@ -1378,13 +1444,13 @@ function SetupField({ field, optionsOverride, value, onChange }) {
 }
 
 function RolePermissionsPage() {
-  const [roles, setRoles] = useState([]);
+  const [users, setUsers] = useState([]);
   const [permissionRecords, setPermissionRecords] = useState([]);
   const [permissions, setPermissions] = useState({});
   const [dirtyMenuIds, setDirtyMenuIds] = useState(() => new Set());
-  const [selectedRoleCode, setSelectedRoleCode] = useState("SUPER_ADM");
+  const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedModuleId, setSelectedModuleId] = useState("all");
-  const [cloneFrom, setCloneFrom] = useState("");
+  const [cloneFromUserId, setCloneFromUserId] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1403,16 +1469,23 @@ function RolePermissionsPage() {
     setLoading(true);
     setError("");
     try {
-      const [roleResponse, permissionResponse] = await Promise.all([
-        apiFetch("/api/erp/roles-permissions/records"),
+      const [accountsResponse, permissionResponse] = await Promise.all([
+        apiFetch("/api/auth/accounts?activeOnly=true"),
         apiFetch("/api/erp/role-menu-permissions/records"),
       ]);
-      const [roleData, permissionData] = await Promise.all([
-        readApiResponse(roleResponse),
+      const [accountsData, permissionData] = await Promise.all([
+        readApiResponse(accountsResponse),
         readApiResponse(permissionResponse),
       ]);
-      setRoles(roleData);
-      setPermissionRecords(permissionData);
+      const activeUsers = (Array.isArray(accountsData) ? accountsData : [])
+        .filter((account) => account.isActive !== false && account.role !== "SuperAdmin");
+      setUsers(activeUsers);
+      setPermissionRecords(Array.isArray(permissionData) ? permissionData : []);
+      setSelectedUserId((current) => (
+        current && activeUsers.some((entry) => entry.id === current)
+          ? current
+          : activeUsers[0]?.id ?? ""
+      ));
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -1427,23 +1500,23 @@ function RolePermissionsPage() {
   useEffect(() => {
     const saved = {};
     for (const record of permissionRecords) {
-      if (record.fields.roleCode !== selectedRoleCode) continue;
+      if (!selectedUserId || record.fields.userId !== selectedUserId) continue;
       saved[record.fields.permissionKey] = Object.fromEntries(
         actions.map(([key]) => [key, record.fields[key] === "true"]),
       );
     }
     setPermissions(saved);
     setDirtyMenuIds(new Set());
-  }, [permissionRecords, selectedRoleCode]);
+  }, [permissionRecords, selectedUserId]);
 
-  const roleOptions = [
-    { code: "SUPER_ADM", name: "Super Admin", builtIn: true },
-    ...roles
-      .map((record) => ({ code: record.fields.roleCode, name: record.fields.roleName }))
-      .filter((role) => role.code && role.code !== "SUPER_ADM"),
+  const selectedUser = users.find((entry) => entry.id === selectedUserId) ?? null;
+  const moduleFilterOptions = [
+    { id: "all", label: "All modules" },
+    ...modules.map((entry) => ({ id: entry.id, label: entry.label })),
   ];
   const visibleModules = selectedModuleId === "all" ? modules : modules.filter((entry) => entry.id === selectedModuleId);
   const allVisibleMenuItems = visibleModules.flatMap((entry) => entry.items.map((menu) => ({ ...menu, moduleId: entry.id, moduleName: entry.label })));
+  const formatUserOption = (entry) => `${entry.displayName || entry.username} (@${entry.username}) · ${entry.role}`;
 
   function updatePermission(menuId, action, checked) {
     setPermissions((current) => {
@@ -1472,11 +1545,11 @@ function RolePermissionsPage() {
   }
 
   function copyPermissions() {
-    if (!cloneFrom) return;
+    if (!cloneFromUserId) return;
     const copied = { ...permissions };
     const sourcePermissions = {};
     for (const record of permissionRecords) {
-      if (record.fields.roleCode !== cloneFrom) continue;
+      if (record.fields.userId !== cloneFromUserId) continue;
       if (!allVisibleMenuItems.some((menu) => menu.id === record.fields.permissionKey)) continue;
       sourcePermissions[record.fields.permissionKey] = Object.fromEntries(actions.map(([key]) => [key, record.fields[key] === "true"]));
     }
@@ -1489,13 +1562,14 @@ function RolePermissionsPage() {
   }
 
   async function saveMatrix() {
+    if (!selectedUser) return;
     setSaving(true);
     setError("");
     setNotice("");
     const changes = [...dirtyMenuIds].map((permissionKey) => {
       const current = permissions[permissionKey] ?? {};
       const existing = permissionRecords.find((record) =>
-        record.fields.roleCode === selectedRoleCode && record.fields.permissionKey === permissionKey,
+        record.fields.userId === selectedUser.id && record.fields.permissionKey === permissionKey,
       );
       const hasAnyPermission = actions.some(([key]) => current[key]);
       return { permissionKey, current, existing, hasAnyPermission };
@@ -1510,8 +1584,12 @@ function RolePermissionsPage() {
           return () => apiFetch(`/api/erp/role-menu-permissions/records/${existing.id}`, { method: "DELETE" }).then(readApiResponse);
         }
         const fields = {
-          roleCode: selectedRoleCode,
-          roleName: roleOptions.find((role) => role.code === selectedRoleCode)?.name ?? selectedRoleCode,
+          userId: selectedUser.id,
+          username: selectedUser.username,
+          userDisplayName: selectedUser.displayName || selectedUser.username,
+          userRole: selectedUser.role,
+          roleCode: selectedUser.username,
+          roleName: selectedUser.role,
           permissionKey,
           menuId: menu.menuId,
           moduleId: menu.moduleId,
@@ -1536,7 +1614,7 @@ function RolePermissionsPage() {
       }
       await loadData();
       if (failed) setError(`${failed} permission update${failed === 1 ? "" : "s"} failed. Successful updates may already be saved; refresh and retry.`);
-      else setNotice("Permission matrix saved.");
+      else setNotice(`Permission matrix saved for ${selectedUser.displayName || selectedUser.username}.`);
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -1547,29 +1625,66 @@ function RolePermissionsPage() {
   return (
     <>
       <div className="page-title-row">
-        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · RBAC</p><h1>Role Menu Permissions</h1><p className="welcome-subtitle">Define which actions each role can perform across the ERP menus.</p></div>
-        <button className="button button-primary" onClick={saveMatrix} disabled={saving || loading || !dirtyMenuIds.size}><Check size={15} />{saving ? "Saving matrix..." : "Save permission matrix"}</button>
+        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · RBAC</p><h1>Role Menu Permissions</h1><p className="welcome-subtitle">Select any approved user and grant or restrict view, create, edit, delete, export, and approve permissions per menu.</p></div>
+        <button className="button button-primary" onClick={saveMatrix} disabled={saving || loading || !selectedUser || !dirtyMenuIds.size}><Check size={15} />{saving ? "Saving matrix..." : "Save permission matrix"}</button>
       </div>
-      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Permission configuration is not enforced by the demo API</strong><span>These records do not currently filter sidebars or authorize backend requests.</span></div></div>
+      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Live user menu permissions active</strong><span>Only users approved by the Principal appear below. Permissions saved here control sidebar menus and ERP API actions when that user logs in.</span></div></div>
       <section className="panel rbac-filter-panel">
-        <label>Selected role<select value={selectedRoleCode} onChange={(event) => setSelectedRoleCode(event.target.value)}>{roleOptions.map((role) => <option key={role.code} value={role.code}>{role.name} ({role.code}){role.builtIn ? " · Built-in demo role" : ""}</option>)}</select></label>
-        <label>Filter by module<select value={selectedModuleId} onChange={(event) => setSelectedModuleId(event.target.value)}><option value="all">All modules</option>{modules.map((entry) => <option key={entry.id} value={entry.id}>{entry.label}</option>)}</select></label>
-        <label>Copy permissions from<select value={cloneFrom} onChange={(event) => setCloneFrom(event.target.value)}><option value="">Select an existing role...</option>{roleOptions.filter((role) => role.code !== selectedRoleCode).map((role) => <option key={role.code} value={role.code}>{role.name} ({role.code})</option>)}</select></label>
-        <button className="button button-outline" onClick={copyPermissions} disabled={!cloneFrom}>Copy matrix</button>
+        <label>
+          Selected user
+          <Autocomplete
+            options={users}
+            value={selectedUser}
+            getOptionLabel={formatUserOption}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            onChange={(_, nextUser) => {
+              setSelectedUserId(nextUser?.id || "");
+              setCloneFromUserId((current) => (current === nextUser?.id ? "" : current));
+              setNotice("");
+            }}
+            noOptionsText="No approved users found"
+            renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select approved user..." />}
+          />
+        </label>
+        <label>
+          Filter by module
+          <Autocomplete
+            options={moduleFilterOptions}
+            disableClearable
+            value={moduleFilterOptions.find((entry) => entry.id === selectedModuleId) ?? moduleFilterOptions[0]}
+            getOptionLabel={(option) => option.label}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            onChange={(_, nextOption) => setSelectedModuleId(nextOption?.id || "all")}
+            renderInput={(params) => <TextField {...params} size="small" placeholder="Filter by module" />}
+          />
+        </label>
+        <label>
+          Copy permissions from
+          <Autocomplete
+            options={users.filter((entry) => entry.id !== selectedUserId)}
+            value={users.find((entry) => entry.id === cloneFromUserId) ?? null}
+            getOptionLabel={formatUserOption}
+            isOptionEqualToValue={(option, value) => option.id === value.id}
+            onChange={(_, nextUser) => setCloneFromUserId(nextUser?.id || "")}
+            noOptionsText="No other approved users"
+            renderInput={(params) => <TextField {...params} size="small" placeholder="Select an existing user..." />}
+          />
+        </label>
+        <button className="button button-outline" onClick={copyPermissions} disabled={!cloneFromUserId || !selectedUser}>Copy matrix</button>
       </section>
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       <div className="panel table-panel rbac-matrix-panel">
-        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div><div className="table-actions"><button className="filter-button" onClick={setVisibleViewOnly}>Select all view only</button><button className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div><div className="table-actions"><button className="filter-button" onClick={setVisibleViewOnly} disabled={!selectedUser}>Select all view only</button><button className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div></div>
         <div className="table-scroll"><table><thead><tr><th>MODULE / MENU NAME</th>{actions.map(([, label]) => <th className="rbac-action-heading" key={label}>{label.toUpperCase()}</th>)}</tr></thead><tbody>
           {visibleModules.map((module) => (
             <Fragment key={module.id}>
               <tr className="rbac-module-row"><td colSpan={actions.length + 1}>{module.label}</td></tr>
-              {module.items.map((menu) => <tr key={menu.id}><td className="rbac-menu-name">{menu.label}</td>{actions.map(([key, label]) => <td className="rbac-checkbox-cell" key={key}><input type="checkbox" aria-label={`${label} for ${menu.label}`} checked={Boolean(permissions[menu.id]?.[key])} onChange={(event) => updatePermission(menu.id, key, event.target.checked)} /></td>)}</tr>)}
+              {module.items.map((menu) => <tr key={menu.id}><td className="rbac-menu-name">{menu.label}</td>{actions.map(([key, label]) => <td className="rbac-checkbox-cell" key={key}><input type="checkbox" aria-label={`${label} for ${menu.label}`} disabled={!selectedUser} checked={Boolean(permissions[menu.id]?.[key])} onChange={(event) => updatePermission(menu.id, key, event.target.checked)} /></td>)}</tr>)}
             </Fragment>
           ))}
           {!loading && !allVisibleMenuItems.length && <tr><td className="empty-row" colSpan={actions.length + 1}>No menus are available for this filter.</td></tr>}
-          {loading && <tr><td className="empty-row" colSpan={actions.length + 1}>Loading roles and permissions...</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan={actions.length + 1}>Loading approved users and permissions...</td></tr>}
         </tbody></table></div>
       </div>
     </>
@@ -1966,6 +2081,8 @@ async function openAuthenticatedProfileFile(fileId) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+const STAFF_ROLE_OPTIONS = ["Principal", "Teacher", "Accountant", "Librarian", "Student", "HRMS", "LMS", "Transport"];
+
 function TeacherProfileFormFields({
   values,
   setValues,
@@ -1973,7 +2090,10 @@ function TeacherProfileFormFields({
   setPhotoFile,
   idProofFile,
   setIdProofFile,
+  includeCredentials = false,
 }) {
+  const [showPassword, setShowPassword] = useState(false);
+
   return (
     <div className="erp-form-grid">
       <label>
@@ -2022,6 +2142,74 @@ function TeacherProfileFormFields({
           placeholder="name@school.edu.in"
         />
       </label>
+      {includeCredentials && (
+        <>
+          <label>
+            Username
+            <input
+              required
+              autoComplete="off"
+              value={values.username}
+              onChange={(event) => setValues((current) => ({ ...current, username: event.target.value }))}
+              placeholder="Login ID username"
+            />
+          </label>
+          <label>
+            Password
+            <span className="password-input-wrap">
+              <input
+                required
+                minLength={12}
+                autoComplete="new-password"
+                type={showPassword ? "text" : "password"}
+                value={values.password}
+                onChange={(event) => setValues((current) => ({ ...current, password: event.target.value }))}
+                placeholder="12+ chars with letters & numbers"
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? "Hide password" : "Show password"}
+              >
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </span>
+          </label>
+          <label>
+            Role
+            <Autocomplete
+              options={STAFF_ROLE_OPTIONS}
+              value={values.role || null}
+              onChange={(_, nextValue) => setValues((current) => ({ ...current, role: nextValue || "" }))}
+              renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select role" />}
+            />
+          </label>
+          {values.role === "Student" && (
+            <>
+              <label>
+                Grade / Class
+                <input
+                  required
+                  value={values.grade}
+                  onChange={(event) => setValues((current) => ({ ...current, grade: event.target.value }))}
+                  placeholder="e.g. Grade 8"
+                />
+              </label>
+              <label>
+                Section
+                <input
+                  required
+                  value={values.section}
+                  onChange={(event) => setValues((current) => ({ ...current, section: event.target.value }))}
+                  placeholder="e.g. A"
+                />
+              </label>
+            </>
+          )}
+        </>
+      )}
       <label>
         Select ID Proof
         <Autocomplete
@@ -2079,8 +2267,14 @@ function TeacherProfileFormFields({
   );
 }
 
-function StaffProfilesPage({ activeBranch, onContextChanged }) {
+function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
+  const isUserMode = mode === "user";
   const emptyForm = {
+    username: "",
+    password: "",
+    role: isUserMode ? "" : "Teacher",
+    grade: "",
+    section: "",
     name: "",
     fatherName: "",
     motherName: "",
@@ -2114,13 +2308,22 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
   }
 
   useEffect(() => {
+    setValues(emptyForm);
     loadData();
-  }, [activeBranch]);
+  }, [activeBranch, mode]);
 
   async function submitStaff(event) {
     event.preventDefault();
-    if (!values.gender || !values.idProofType || !photoFile || !idProofFile) {
-      setError("Please select Gender, ID Proof, and upload both Photo and ID Proof document.");
+    if (!values.username?.trim() || !values.password || !values.role || !values.gender || !values.idProofType || !photoFile || !idProofFile) {
+      setError("Please fill Username, Password, Role, Gender, ID Proof, and upload both Photo and ID Proof document.");
+      return;
+    }
+    if (values.password.length < 12 || !/[a-zA-Z]/.test(values.password) || !/\d/.test(values.password)) {
+      setError("Password must be at least 12 characters and include both letters and numbers.");
+      return;
+    }
+    if (values.role === "Student" && (!values.grade?.trim() || !values.section?.trim())) {
+      setError("Student accounts require Grade / Class and Section.");
       return;
     }
     setSaving(true);
@@ -2138,7 +2341,7 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
       setValues(emptyForm);
       setPhotoFile(null);
       setIdProofFile(null);
-      setNotice(`${created.name} created and sent to Principal for verification.`);
+      setNotice(`${created.name} (@${created.username}) created and sent to Principal for approval before login is enabled.`);
       await loadData();
       onContextChanged?.();
     } catch (requestError) {
@@ -2152,14 +2355,16 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
     <>
       <div className="page-title-row">
         <div>
-          <p className="eyebrow">HR & PAYROLL · STAFF & TEACHERS</p>
-          <h1>Staff & teachers</h1>
+          <p className="eyebrow">{isUserMode ? "USER & ACCESS MANAGEMENT · CREATE USER" : "HR & PAYROLL · STAFF & TEACHERS"}</p>
+          <h1>{isUserMode ? "Create user" : "Staff & teachers"}</h1>
           <p className="welcome-subtitle">
-            Create staff & teacher profiles with ID proof & photo. Profiles go to the Principal for verification before attendance is enabled.
+            {isUserMode
+              ? "Create login accounts with role, ID proof & photo. Users can log in only after Principal approval."
+              : "Create staff & teacher profiles with login credentials, ID proof & photo. Profiles go to the Principal for verification before login & attendance are enabled."}
           </p>
         </div>
         <button type="button" className="button button-primary" onClick={() => setFormOpen((open) => !open)}>
-          <Plus size={15} /> {formOpen ? "Hide form" : "Create staff & teacher"}
+          <Plus size={15} /> {formOpen ? "Hide form" : (isUserMode ? "Create user" : "Create staff & teacher")}
         </button>
       </div>
 
@@ -2169,7 +2374,10 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
       {formOpen && (
         <form className="panel erp-record-form" onSubmit={submitStaff}>
           <div className="panel-heading">
-            <div><p className="eyebrow">NEW STAFF / TEACHER PROFILE</p><h2>Create staff & teacher</h2></div>
+            <div>
+              <p className="eyebrow">{isUserMode ? "NEW USER ACCOUNT" : "NEW STAFF / TEACHER PROFILE"}</p>
+              <h2>{isUserMode ? "Create user" : "Create staff & teacher"}</h2>
+            </div>
             <button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button>
           </div>
           <TeacherProfileFormFields
@@ -2179,11 +2387,12 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
             setPhotoFile={setPhotoFile}
             idProofFile={idProofFile}
             setIdProofFile={setIdProofFile}
+            includeCredentials
           />
           <div className="record-form-actions">
             <button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button>
             <button type="submit" className="button button-primary" disabled={saving}>
-              {saving ? "Creating..." : "Create staff & teacher"}
+              {saving ? "Creating..." : (isUserMode ? "Create user" : "Create staff & teacher")}
             </button>
           </div>
         </form>
@@ -2191,12 +2400,12 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
 
       <div className="panel table-panel">
         <div className="table-toolbar">
-          <div className="table-tabs"><button className="table-tab-active">Staff directory <span>{profiles.length}</span></button></div>
+          <div className="table-tabs"><button className="table-tab-active">{isUserMode ? "Created users" : "Staff directory"} <span>{profiles.length}</span></button></div>
           <div className="table-actions"><button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div>
         </div>
         <div className="table-scroll">
           <table>
-            <thead><tr><th>STAFF / TEACHER</th><th>GENDER</th><th>EMAIL ID</th><th>ID PROOF</th><th>VERIFICATION</th></tr></thead>
+            <thead><tr><th>{isUserMode ? "USER" : "STAFF / TEACHER"}</th><th>LOGIN ID & ROLE</th><th>GENDER</th><th>EMAIL ID</th><th>ID PROOF</th><th>VERIFICATION</th></tr></thead>
             <tbody>
               {profiles.map((profile) => (
                 <tr key={profile.accountId}>
@@ -2209,6 +2418,12 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
                       </div>
                     </div>
                   </td>
+                  <td>
+                    <div>
+                      <strong>{profile.username ? `@${profile.username}` : "—"}</strong>
+                      <small className="table-subtext">{profile.role || "Teacher"}</small>
+                    </div>
+                  </td>
                   <td>{profile.gender || "—"}</td>
                   <td>{profile.email}</td>
                   <td>{profile.idProofType ? `${profile.idProofType}: ${profile.idProofNumber}` : "—"}</td>
@@ -2219,8 +2434,8 @@ function StaffProfilesPage({ activeBranch, onContextChanged }) {
                   </td>
                 </tr>
               ))}
-              {!loading && !profiles.length && <tr><td className="empty-row" colSpan="5">No staff or teacher profiles created yet.</td></tr>}
-              {loading && <tr><td className="empty-row" colSpan="5">Loading staff profiles…</td></tr>}
+              {!loading && !profiles.length && <tr><td className="empty-row" colSpan="6">No staff or user profiles created yet.</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="6">Loading profiles…</td></tr>}
             </tbody>
           </table>
         </div>
@@ -2264,7 +2479,7 @@ function VerifyTeachersPage({ onContextChanged }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ decision, note: notes[profile.accountId] || "" }),
       }));
-      setNotice(`${profile.name} ${decision === "Approved" ? "verified & approved for attendance" : "rejected"}.`);
+      setNotice(`${profile.name} ${decision === "Approved" ? "verified & approved — login and attendance enabled." : "rejected."}`);
       await loadPending();
       onContextChanged?.();
     } catch (requestError) {
@@ -2281,7 +2496,7 @@ function VerifyTeachersPage({ onContextChanged }) {
           <p className="eyebrow">HR & PAYROLL · PRINCIPAL VERIFICATION</p>
           <h1>Verify teachers</h1>
           <p className="welcome-subtitle">
-            {pending.length} teacher{pending.length === 1 ? "" : "s"} waiting for approval. Teachers can mark attendance only after verification.
+            {pending.length} user{pending.length === 1 ? "" : "s"} waiting for approval. Created accounts can log in and mark attendance only after Principal approval.
           </p>
         </div>
         <button type="button" className="button button-outline" onClick={loadPending}><RefreshCw size={14} /> Refresh</button>
@@ -2293,7 +2508,7 @@ function VerifyTeachersPage({ onContextChanged }) {
       {loading ? (
         <div className="panel timetable-empty">Loading pending verifications…</div>
       ) : !pending.length ? (
-        <div className="panel timetable-empty"><strong>All caught up!</strong><span>No teachers are currently waiting for verification.</span></div>
+        <div className="panel timetable-empty"><strong>All caught up!</strong><span>No users are currently waiting for approval.</span></div>
       ) : (
         <section className="verify-cards-grid">
           {pending.map((profile) => (
@@ -2303,10 +2518,12 @@ function VerifyTeachersPage({ onContextChanged }) {
                 <div className="verify-card-meta">
                   <span className="badge badge-amber"><i />Waiting for approval</span>
                   <h3>{profile.name}</h3>
-                  <small>{profile.email}</small>
+                  <small>{profile.username ? `@${profile.username} · ${profile.role || "Teacher"}` : profile.email}</small>
                 </div>
               </div>
               <div className="verify-details-list">
+                {profile.username && <div><span>Login ID & Role</span><strong>@{profile.username} · {profile.role || "Teacher"}</strong></div>}
+                <div><span>Email ID</span><strong>{profile.email}</strong></div>
                 <div><span>Father Name</span><strong>{profile.fatherName}</strong></div>
                 <div><span>Mother Name</span><strong>{profile.motherName}</strong></div>
                 <div><span>Gender</span><strong>{profile.gender || "—"}</strong></div>
@@ -2324,7 +2541,7 @@ function VerifyTeachersPage({ onContextChanged }) {
               )}
               <input
                 className="verify-note-input"
-                placeholder="Optional note for teacher..."
+                placeholder="Optional note for user..."
                 value={notes[profile.accountId] || ""}
                 onChange={(event) => setNotes((current) => ({ ...current, [profile.accountId]: event.target.value }))}
               />

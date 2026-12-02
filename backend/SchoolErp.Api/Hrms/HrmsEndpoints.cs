@@ -127,23 +127,39 @@ public static class HrmsEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        endpoints.MapGet("/api/hrms/profiles", async (
+        endpoints.MapGet("/api/hrms/profiles", async Task<IResult> (
             string? branch,
             HttpContext httpContext,
+            ClaimsPrincipal user,
+            MongoDB.Driver.IMongoDatabase database,
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
+            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canView", cancellationToken) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canView", cancellationToken);
+            if (!allowed)
+            {
+                return Results.Forbid();
+            }
+
             var requestedBranch = branch ?? httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
             return Results.Ok(await hrms.GetAllProfilesAsync(requestedBranch, cancellationToken));
         })
             .WithName("ListAllStaffProfiles")
             .WithSummary("List all staff and teacher verification profiles.")
             .Produces<IReadOnlyList<TeacherProfileResponse>>()
-            .RequireAuthorization("SchoolAdministrators");
+            .Produces(StatusCodes.Status403Forbidden);
 
         endpoints.MapPost("/api/hrms/profiles/staff", async Task<IResult> (
             HttpContext httpContext,
-            [FromForm] string? linkedAccountId,
+            ClaimsPrincipal user,
+            MongoDB.Driver.IMongoDatabase database,
+            [FromForm] string username,
+            [FromForm] string password,
+            [FromForm] string role,
+            [FromForm] string? grade,
+            [FromForm] string? section,
             [FromForm] string name,
             [FromForm] string fatherName,
             [FromForm] string motherName,
@@ -157,17 +173,26 @@ public static class HrmsEndpoints
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
+            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canCreate", cancellationToken) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canCreate", cancellationToken);
+            if (!allowed)
+            {
+                return Results.Forbid();
+            }
+
             var branchCode = httpContext.Request.Headers["X-Branch-Code"].FirstOrDefault();
             var result = await hrms.CreateStaffProfileAsync(
-                linkedAccountId, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, branchCode, cancellationToken);
+                username, password, role, grade, section, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, branchCode, cancellationToken);
             return ToResult(result, "/api/hrms/profiles");
         })
             .DisableAntiforgery()
             .WithName("CreateStaffProfileForApproval")
-            .WithSummary("Create a staff or teacher profile and send it to the principal for verification.")
+            .WithSummary("Create a staff/user profile with login credentials and send to the principal for approval.")
             .Produces<TeacherProfileResponse>(StatusCodes.Status201Created)
+            .Produces(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status400BadRequest)
-            .RequireAuthorization("SchoolAdministrators");
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         endpoints.MapGet("/api/hrms/profiles/pending", async (
             IHrmsService hrms,

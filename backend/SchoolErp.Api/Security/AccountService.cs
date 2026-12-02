@@ -2,15 +2,21 @@ using System.Security.Cryptography;
 using System.Text;
 using MongoDB.Driver;
 
+public sealed record LoginAttemptResult(
+    LoginResponse? Session,
+    bool PendingApproval = false);
+
 public interface IAccountService
 {
     Task<LoginResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken);
+    Task<LoginAttemptResult> AttemptLoginAsync(LoginRequest request, CancellationToken cancellationToken);
     Task<AccountResponse?> GetCurrentAsync(string token, CancellationToken cancellationToken);
     Task<IReadOnlyList<AccountResponse>> ListAsync(CancellationToken cancellationToken);
     Task<bool> LogoutAsync(string token, CancellationToken cancellationToken);
     Task<(AccountResponse? Account, bool Conflict)> CreateAsync(
         CreateAccountRequest request,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool isActive = true);
     Task EnsureBootstrapAdminAsync(string username, string password, CancellationToken cancellationToken);
 }
 
@@ -21,24 +27,33 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
     private readonly IMongoCollection<AuthAccount> _accounts = database.GetCollection<AuthAccount>("accounts");
     private readonly IMongoCollection<AuthSession> _sessions = database.GetCollection<AuthSession>("authSessions");
 
-    public async Task<LoginResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken)
+    public async Task<LoginResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken) =>
+        (await AttemptLoginAsync(request, cancellationToken)).Session;
+
+    public async Task<LoginAttemptResult> AttemptLoginAsync(LoginRequest request, CancellationToken cancellationToken)
     {
         var normalizedUsername = NormalizeUsername(request.Username);
         var account = await _accounts.Find(item => item.NormalizedUsername == normalizedUsername)
             .FirstOrDefaultAsync(cancellationToken);
-        if (account is null || !account.IsActive || !VerifyPassword(request.Password, account.PasswordHash))
+        if (account is null || !VerifyPassword(request.Password, account.PasswordHash))
         {
-            return null;
+            return new LoginAttemptResult(null);
         }
 
-        if (request.ExpectedRole == "Administrator" && account.Role is not ("SuperAdmin" or "Principal"))
+        if (!account.IsActive)
         {
-            return null;
+            return new LoginAttemptResult(null, PendingApproval: true);
+        }
+
+        if (request.ExpectedRole == "Administrator" &&
+            string.Equals(account.Role, "Student", StringComparison.Ordinal))
+        {
+            return new LoginAttemptResult(null);
         }
         if (request.ExpectedRole is not (null or "Administrator") &&
             !string.Equals(request.ExpectedRole, account.Role, StringComparison.Ordinal))
         {
-            return null;
+            return new LoginAttemptResult(null);
         }
 
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
@@ -52,7 +67,7 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
             },
             cancellationToken: cancellationToken);
 
-        return new LoginResponse(rawToken, new DateTimeOffset(expiresAt, TimeSpan.Zero), ToResponse(account));
+        return new LoginAttemptResult(new LoginResponse(rawToken, new DateTimeOffset(expiresAt, TimeSpan.Zero), ToResponse(account)));
     }
 
     public async Task<AccountResponse?> GetCurrentAsync(string token, CancellationToken cancellationToken)
@@ -88,7 +103,8 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
 
     public async Task<(AccountResponse? Account, bool Conflict)> CreateAsync(
         CreateAccountRequest request,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isActive = true)
     {
         var username = NormalizeUsername(request.Username);
         if (await _accounts.Find(item => item.NormalizedUsername == username).AnyAsync(cancellationToken))
@@ -105,7 +121,8 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
             PasswordHash = HashPassword(request.Password),
             Grade = NormalizeOptional(request.Grade),
             Section = NormalizeOptional(request.Section),
-            BranchCode = NormalizeBranch(request.BranchCode)
+            BranchCode = NormalizeBranch(request.BranchCode),
+            IsActive = isActive
         };
         try
         {
@@ -159,7 +176,7 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
     }
 
     private static AccountResponse ToResponse(AuthAccount account) =>
-        new(account.Id!, account.Username, account.DisplayName, account.Role, account.Grade, account.Section, account.BranchCode);
+        new(account.Id!, account.Username, account.DisplayName, account.Role, account.Grade, account.Section, account.BranchCode, account.IsActive);
 
     private static string HashPassword(string password)
     {

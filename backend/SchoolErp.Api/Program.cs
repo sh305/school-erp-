@@ -174,7 +174,7 @@ app.MapGet("/api/erp/module-dashboard/{moduleId}", async (
     IMongoDatabase database,
     CancellationToken cancellationToken) =>
 {
-    if (!IsSchoolAdministrator(user))
+    if (user.IsInRole("Student"))
     {
         return Results.Forbid();
     }

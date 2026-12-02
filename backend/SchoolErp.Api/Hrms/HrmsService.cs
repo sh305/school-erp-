@@ -33,7 +33,11 @@ public interface IHrmsService
         string? branchCode,
         CancellationToken cancellationToken);
     Task<HrmsResult<TeacherProfileResponse>> CreateStaffProfileAsync(
-        string? linkedAccountId,
+        string username,
+        string password,
+        string role,
+        string? grade,
+        string? section,
         string name,
         string fatherName,
         string motherName,
@@ -124,7 +128,7 @@ public interface IHrmsService
     Task<bool> MarkNotificationReadAsync(string notificationId, CancellationToken cancellationToken);
 }
 
-public sealed class HrmsService(IMongoDatabase database) : IHrmsService
+public sealed class HrmsService(IMongoDatabase database, IAccountService accountService) : IHrmsService
 {
     private const long MaximumDocumentBytes = 10 * 1024 * 1024;
     private static readonly TimeSpan IndiaOffset = TimeSpan.FromMinutes(330);
@@ -271,6 +275,8 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
         CancellationToken cancellationToken) =>
         SavePendingProfileAsync(
             accountId,
+            null,
+            null,
             name,
             fatherName,
             motherName,
@@ -286,7 +292,11 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             cancellationToken);
 
     public async Task<HrmsResult<TeacherProfileResponse>> CreateStaffProfileAsync(
-        string? linkedAccountId,
+        string username,
+        string password,
+        string role,
+        string? grade,
+        string? section,
         string name,
         string fatherName,
         string motherName,
@@ -300,19 +310,48 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
         string? branchCode,
         CancellationToken cancellationToken)
     {
-        var resolvedAccountId = string.IsNullOrWhiteSpace(linkedAccountId) ? null : linkedAccountId.Trim();
-        if (resolvedAccountId is null && !string.IsNullOrWhiteSpace(email))
+        if (string.IsNullOrWhiteSpace(username) || username.Trim().Length > 80)
         {
-            var normalizedEmail = email.Trim().ToUpperInvariant();
-            var matchedAccount = await _accounts
-                .Find(item => item.NormalizedUsername == normalizedEmail)
-                .FirstOrDefaultAsync(cancellationToken);
-            resolvedAccountId = matchedAccount?.Id;
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Provide a valid login username (up to 80 characters).");
         }
-        resolvedAccountId ??= $"staff:{ObjectId.GenerateNewId()}";
+        if (!AccountService.IsValidPassword(password))
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Password must be at least 12 characters and contain both letters and numbers.");
+        }
+        var canonicalRole = AuthEndpoints.AllowedSchoolRoles
+            .FirstOrDefault(r => r.Equals(role?.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (canonicalRole is null)
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Select a valid Role (Principal, Teacher, Accountant, Librarian, Student, HRMS, LMS, or Transport).");
+        }
 
-        return await SavePendingProfileAsync(
-            resolvedAccountId,
+        if (!ValidateProfileInputs(name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, out var validationError))
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest, validationError);
+        }
+
+        var normalizedBranch = string.IsNullOrWhiteSpace(branchCode) ||
+                               branchCode.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : branchCode.Trim().ToUpperInvariant();
+
+        var (createdAccount, conflict) = await accountService.CreateAsync(
+            new CreateAccountRequest(username.Trim(), password, name.Trim(), canonicalRole, grade, section, normalizedBranch),
+            cancellationToken,
+            isActive: false);
+        if (conflict || createdAccount is null)
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status409Conflict,
+                "That username is already in use. Choose another username.");
+        }
+
+        var result = await SavePendingProfileAsync(
+            createdAccount.Id,
+            createdAccount.Username,
+            createdAccount.Role,
             name,
             fatherName,
             motherName,
@@ -326,10 +365,49 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             branchCode,
             blockIfAlreadyPending: false,
             cancellationToken);
+
+        if (result.Value is null)
+        {
+            await _accounts.DeleteOneAsync(item => item.Id == createdAccount.Id, CancellationToken.None);
+        }
+        return result;
+    }
+
+    private static bool ValidateProfileInputs(
+        string name,
+        string fatherName,
+        string motherName,
+        string gender,
+        string email,
+        string address,
+        string idProofType,
+        string idProofNumber,
+        IFormFile photo,
+        IFormFile idProof,
+        out string error)
+    {
+        var allowedProofTypes = new[] { "Aadhar Card", "PAN Card", "Voter ID", "Driving Licence" };
+        var allowedGenders = new[] { "Male", "Female", "Other" };
+        if (new[] { name, fatherName, motherName, gender, email, address, idProofType, idProofNumber }.Any(string.IsNullOrWhiteSpace) ||
+            name.Length > 120 || fatherName.Length > 120 || motherName.Length > 120 ||
+            email.Length > 254 || address.Length > 1000 || idProofNumber.Trim().Length > 60 ||
+            !allowedGenders.Contains(gender.Trim(), StringComparer.OrdinalIgnoreCase) ||
+            !allowedProofTypes.Contains(idProofType.Trim(), StringComparer.OrdinalIgnoreCase) ||
+            !email.Contains('@', StringComparison.Ordinal) ||
+            !IsAllowedFile(photo, true) ||
+            !IsAllowedFile(idProof, false))
+        {
+            error = "Fill all fields (Name, Father Name, Mother Name, Gender, Address, Email, ID Proof type & number) and upload a photo (JPEG/PNG) plus ID proof (image/PDF).";
+            return false;
+        }
+        error = string.Empty;
+        return true;
     }
 
     private async Task<HrmsResult<TeacherProfileResponse>> SavePendingProfileAsync(
         string accountId,
+        string? username,
+        string? role,
         string name,
         string fatherName,
         string motherName,
@@ -346,17 +424,9 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
     {
         var allowedProofTypes = new[] { "Aadhar Card", "PAN Card", "Voter ID", "Driving Licence" };
         var allowedGenders = new[] { "Male", "Female", "Other" };
-        if (new[] { name, fatherName, motherName, gender, email, address, idProofType, idProofNumber }.Any(string.IsNullOrWhiteSpace) ||
-            name.Length > 120 || fatherName.Length > 120 || motherName.Length > 120 ||
-            email.Length > 254 || address.Length > 1000 || idProofNumber.Trim().Length > 60 ||
-            !allowedGenders.Contains(gender.Trim(), StringComparer.OrdinalIgnoreCase) ||
-            !allowedProofTypes.Contains(idProofType.Trim(), StringComparer.OrdinalIgnoreCase) ||
-            !email.Contains('@', StringComparison.Ordinal) ||
-            !IsAllowedFile(photo, true) ||
-            !IsAllowedFile(idProof, false))
+        if (!ValidateProfileInputs(name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, out var validationError))
         {
-            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
-                "Fill all fields (Name, Father Name, Mother Name, Gender, Address, Email, ID Proof type & number) and upload a photo (JPEG/PNG) plus ID proof (image/PDF).");
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest, validationError);
         }
 
         var existing = await _profiles.Find(item => item.AccountId == accountId).FirstOrDefaultAsync(cancellationToken);
@@ -365,6 +435,10 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status409Conflict,
                 "Your profile is already waiting for principal review.");
         }
+
+        var resolvedAccount = await _accounts.Find(item => item.Id == accountId).FirstOrDefaultAsync(cancellationToken);
+        var resolvedUsername = username ?? resolvedAccount?.Username;
+        var resolvedRole = role ?? resolvedAccount?.Role;
 
         var normalizedBranch = string.IsNullOrWhiteSpace(branchCode) ||
                                branchCode.Trim().Equals("ALL", StringComparison.OrdinalIgnoreCase)
@@ -388,6 +462,8 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
                 Address = address.Trim(),
                 IdProofType = allowedProofTypes.First(t => t.Equals(idProofType.Trim(), StringComparison.OrdinalIgnoreCase)),
                 IdProofNumber = idProofNumber.Trim(),
+                Username = resolvedUsername,
+                Role = resolvedRole,
                 BranchCode = normalizedBranch,
                 Status = "Pending",
                 PhotoFileId = photoId,
@@ -403,7 +479,7 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             var pendingTotal = await _profiles.CountDocumentsAsync(item => item.Status == "Pending", cancellationToken: cancellationToken);
             await AddNotificationAsync(
                 "TeacherProfileSubmitted",
-                $"{profile.Name} submitted profile for verification ({pendingTotal} waiting for approval).",
+                $"{profile.Name} ({resolvedRole ?? "Staff"}) is waiting for approval ({pendingTotal} pending).",
                 accountId,
                 cancellationToken);
             return new HrmsResult<TeacherProfileResponse>(ToResponse(profile), StatusCodes.Status201Created);
@@ -443,6 +519,12 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
         profile.ReviewedByAccountId = reviewerId;
         profile.ReviewedAtUtc = DateTime.UtcNow;
         await _profiles.ReplaceOneAsync(item => item.AccountId == accountId, profile, cancellationToken: cancellationToken);
+
+        await _accounts.UpdateOneAsync(
+            item => item.Id == accountId,
+            Builders<AuthAccount>.Update.Set(item => item.IsActive, request.Decision == "Approved"),
+            cancellationToken: cancellationToken);
+
         return ToResponse(profile);
     }
 
@@ -1157,7 +1239,9 @@ public sealed class HrmsService(IMongoDatabase database) : IHrmsService
             profile.IdProofFileId,
             new DateTimeOffset(profile.SubmittedAtUtc, TimeSpan.Zero),
             profile.ReviewNote,
-            profile.BranchCode);
+            profile.BranchCode,
+            profile.Username,
+            profile.Role);
 
     private static AttendanceResponse ToResponse(TeacherAttendance record) =>
         new(record.Id!, record.AccountId, record.TeacherName, record.Date,

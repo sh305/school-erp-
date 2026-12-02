@@ -25,7 +25,8 @@ public sealed record AccountResponse(
     string Role,
     string? Grade,
     string? Section,
-    string? BranchCode = null);
+    string? BranchCode = null,
+    bool IsActive = true);
 
 /// <summary>Account fields stored in MongoDB; the password is stored only as a salted hash.</summary>
 public sealed class AuthAccount

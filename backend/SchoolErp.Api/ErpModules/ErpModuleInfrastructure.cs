@@ -461,11 +461,121 @@ public static class ErpRecordAuthorization
          moduleId.StartsWith("lms-", StringComparison.Ordinal) &&
          moduleId is "lms-notes" or "lms-homework" or "lms-papers" or "lms-quizzes");
 
-    public static bool CanManageRecordForClass(ClaimsPrincipal user, ErpRecord record) =>
-        IsSchoolAdministrator(user) ||
-        (user.IsInRole("Teacher") &&
-         FieldMatches(record, "grade", user.FindFirstValue("grade")) &&
-         FieldMatches(record, "section", user.FindFirstValue("section")));
+    public static async Task<bool> HasMenuPermissionAsync(
+        ClaimsPrincipal user,
+        IMongoDatabase database,
+        string screenId,
+        string action,
+        CancellationToken cancellationToken)
+    {
+        if (IsSchoolAdministrator(user))
+        {
+            return true;
+        }
+
+        var userId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            var records = await database.GetCollection<ErpRecord>("erpRecords")
+                .Find(r => r.ModuleId == "role-menu-permissions")
+                .Limit(2000)
+                .ToListAsync(cancellationToken);
+
+            var userRecords = records
+                .Where(r => r.Fields.TryGetValue("userId", out var uid) &&
+                            string.Equals(uid, userId, StringComparison.Ordinal))
+                .ToList();
+
+            if (userRecords.Count > 0)
+            {
+                return userRecords.Any(r =>
+                {
+                    var matchesMenu =
+                        (r.Fields.TryGetValue("menuId", out var mid) &&
+                         string.Equals(mid, screenId, StringComparison.OrdinalIgnoreCase)) ||
+                        (r.Fields.TryGetValue("permissionKey", out var pkey) &&
+                         pkey.EndsWith($":{screenId}", StringComparison.OrdinalIgnoreCase));
+                    return matchesMenu &&
+                           r.Fields.TryGetValue(action, out var flag) &&
+                           string.Equals(flag, "true", StringComparison.OrdinalIgnoreCase);
+                });
+            }
+        }
+
+        return HasDefaultRolePermission(user, screenId, action);
+    }
+
+    private static bool HasDefaultRolePermission(ClaimsPrincipal user, string screenId, string action)
+    {
+        if (user.IsInRole("Student"))
+        {
+            return action == "canView" && screenId.StartsWith("lms-", StringComparison.Ordinal);
+        }
+
+        if (user.IsInRole("Teacher"))
+        {
+            return action == "canView"
+                ? screenId.StartsWith("lms-", StringComparison.Ordinal)
+                : CanManageLmsModule(user, screenId);
+        }
+
+        if (user.IsInRole("Accountant"))
+        {
+            return screenId.StartsWith("fee-", StringComparison.Ordinal) ||
+                   screenId.StartsWith("dues-", StringComparison.Ordinal) ||
+                   screenId is "scholarships" or "expenses";
+        }
+
+        if (user.IsInRole("Librarian"))
+        {
+            return screenId.StartsWith("library-", StringComparison.Ordinal);
+        }
+
+        if (user.IsInRole("HRMS"))
+        {
+            return screenId is "employees" or "departments-designations" or "leave-requests" or "salary-structures" or "payroll-processing" ||
+                   screenId.StartsWith("attendance", StringComparison.Ordinal);
+        }
+
+        if (user.IsInRole("LMS"))
+        {
+            return screenId.StartsWith("lms-", StringComparison.Ordinal) ||
+                   screenId is "classes-sections" or "subjects" or "study-materials" or "homework-assignments" or "question-bank" or "examinations" or "exam-results";
+        }
+
+        if (user.IsInRole("Transport"))
+        {
+            return screenId.StartsWith("transport-", StringComparison.Ordinal);
+        }
+
+        return false;
+    }
+
+    public static bool CanManageRecordForClass(ClaimsPrincipal user, ErpRecord record)
+    {
+        if (IsSchoolAdministrator(user))
+        {
+            return true;
+        }
+
+        if (user.IsInRole("Student"))
+        {
+            return false;
+        }
+
+        if (user.IsInRole("Teacher") && record.ModuleId.StartsWith("lms-", StringComparison.Ordinal))
+        {
+            var grade = user.FindFirstValue("grade");
+            var section = user.FindFirstValue("section");
+            if (!string.IsNullOrWhiteSpace(grade) && !string.IsNullOrWhiteSpace(section))
+            {
+                return FieldMatches(record, "grade", grade) &&
+                       FieldMatches(record, "section", section);
+            }
+        }
+
+        return true;
+    }
 
     public static bool FieldMatches(ErpRecord record, string name, string? expected) =>
         !string.IsNullOrWhiteSpace(expected) &&

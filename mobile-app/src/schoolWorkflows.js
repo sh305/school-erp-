@@ -141,6 +141,8 @@ export function MobileModuleDashboard({ moduleId, onNavigatePage }) {
 const MOBILE_ID_PROOF_TYPES = ["Aadhar Card", "PAN Card", "Voter ID", "Driving Licence"];
 const MOBILE_GENDERS = ["Male", "Female", "Other"];
 
+const MOBILE_STAFF_ROLES = ["Principal", "Teacher", "Accountant", "Librarian", "Student", "HRMS", "LMS", "Transport"];
+
 function MobileProfileForm({
   values,
   setValues,
@@ -149,6 +151,7 @@ function MobileProfileForm({
   photoAsset,
   onPickPhotoFile,
   onOpenCamera,
+  includeCredentials = false,
 }) {
   return (
     <>
@@ -162,7 +165,25 @@ function MobileProfileForm({
         ))}
       </View>
       <InputField label="Address" value={values.address} onChangeText={(text) => setValues((c) => ({ ...c, address: text }))} multiline />
-      <InputField label="Email ID" value={values.email} onChangeText={(text) => setValues((c) => ({ ...c, email: text }))} />
+      <InputField label="Email ID" value={values.email} onChangeText={(text) => setValues((c) => ({ ...c, email: text }))} autoCapitalize="none" />
+      {includeCredentials && (
+        <>
+          <InputField label="Username (Login ID)" value={values.username} onChangeText={(text) => setValues((c) => ({ ...c, username: text }))} autoCapitalize="none" />
+          <InputField label="Password (12+ chars, letters & numbers)" value={values.password} onChangeText={(text) => setValues((c) => ({ ...c, password: text }))} secureTextEntry autoCapitalize="none" />
+          <Text style={styles.inputLabel}>Role</Text>
+          <View style={styles.optionWrap}>
+            {MOBILE_STAFF_ROLES.map((r) => (
+              <Choice key={r} label={r} active={values.role === r} onPress={() => setValues((c) => ({ ...c, role: r }))} />
+            ))}
+          </View>
+          {values.role === "Student" && (
+            <>
+              <InputField label="Grade / Class" value={values.grade} onChangeText={(text) => setValues((c) => ({ ...c, grade: text }))} />
+              <InputField label="Section" value={values.section} onChangeText={(text) => setValues((c) => ({ ...c, section: text }))} />
+            </>
+          )}
+        </>
+      )}
       <Text style={styles.inputLabel}>Select ID Proof</Text>
       <View style={styles.optionWrap}>
         {MOBILE_ID_PROOF_TYPES.map((type) => (
@@ -194,6 +215,11 @@ function MobileProfileForm({
 
 function StaffCreateScreen({ onBack }) {
   const emptyValues = {
+    username: "",
+    password: "",
+    role: "Teacher",
+    grade: "",
+    section: "",
     name: "",
     fatherName: "",
     motherName: "",
@@ -255,8 +281,16 @@ function StaffCreateScreen({ onBack }) {
   }
 
   async function createStaff() {
-    if (["name", "fatherName", "motherName", "gender", "address", "email", "idProofType", "idProofNumber"].some((k) => !values[k].trim()) || !proof || !photoAsset) {
-      setError("Fill all fields, upload ID proof, and upload pic.");
+    if (["username", "password", "role", "name", "fatherName", "motherName", "gender", "address", "email", "idProofType", "idProofNumber"].some((k) => !values[k].trim()) || !proof || !photoAsset) {
+      setError("Fill all fields including Username, Password, Role, ID proof, and pic.");
+      return;
+    }
+    if (values.password.length < 12 || !/[a-zA-Z]/.test(values.password) || !/\d/.test(values.password)) {
+      setError("Password must be at least 12 characters with letters and numbers.");
+      return;
+    }
+    if (values.role === "Student" && (!values.grade.trim() || !values.section.trim())) {
+      setError("Student accounts require Grade and Section.");
       return;
     }
     setSaving(true);
@@ -271,7 +305,7 @@ function StaffCreateScreen({ onBack }) {
       setProof(null);
       setPhotoAsset(null);
       await loadAll();
-      Alert.alert("Staff & teacher created", "Sent to Principal for verification.");
+      Alert.alert("Staff & user created", "Sent to Principal for verification before login is enabled.");
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -280,7 +314,7 @@ function StaffCreateScreen({ onBack }) {
   }
 
   return (
-    <WorkflowPage title="Staff & teachers" subtitle="Create staff or teacher profile and send to Principal for verification." onBack={onBack}>
+    <WorkflowPage title="Staff & teachers" subtitle="Create staff/user profile with login credentials and send to Principal for approval." onBack={onBack}>
       {cameraOpen ? (
         <View style={styles.cameraPanel}>
           <CameraView ref={camera} style={styles.profileCamera} facing="front" mode="picture" />
@@ -297,14 +331,15 @@ function StaffCreateScreen({ onBack }) {
             photoAsset={photoAsset}
             onPickPhotoFile={pickPhotoFile}
             onOpenCamera={openCamera}
+            includeCredentials
           />
           {!!error && <Text style={styles.errorText}>{error}</Text>}
           <PrimaryButton label={saving ? "Creating…" : "Create staff & teacher"} disabled={saving} onPress={createStaff} />
-          <Text style={styles.sectionTitle}>Created staff & teachers ({profiles.length})</Text>
+          <Text style={styles.sectionTitle}>Created staff & users ({profiles.length})</Text>
           {profiles.map((p) => (
             <RecordPanel
               key={p.accountId}
-              title={`${p.name} · ${p.status === "Pending" ? "Waiting for approval" : p.status}`}
+              title={`${p.name}${p.username ? ` (@${p.username} · ${p.role || "Teacher"})` : ""} · ${p.status === "Pending" ? "Waiting for approval" : p.status}`}
               detail={`${p.gender || "—"} · ${p.email}${p.idProofType ? ` · ${p.idProofType}: ${p.idProofNumber}` : ""}`}
             />
           ))}
@@ -1065,12 +1100,13 @@ function ProfileApprovalsScreen({ onBack }) {
   }
 
   return (
-    <WorkflowPage title="Verify teachers" subtitle={`${profiles.length} teacher${profiles.length === 1 ? "" : "s"} waiting for approval.`} onBack={onBack}>
-      <InfoBanner title="Principal verification" body="Verify teacher profiles below. Only verified teachers can mark attendance." />
+    <WorkflowPage title="Verify teachers" subtitle={`${profiles.length} user${profiles.length === 1 ? "" : "s"} waiting for approval.`} onBack={onBack}>
+      <InfoBanner title="Principal verification" body="Verify created user and teacher profiles below. Accounts can log in and mark attendance only after approval." />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
-      {loading ? <Text style={styles.cardDetail}>Loading pending profiles…</Text> : profiles.length === 0 ? <EmptyPanel text="No teacher profiles waiting for approval." /> : profiles.map((profile) => (
+      {loading ? <Text style={styles.cardDetail}>Loading pending profiles…</Text> : profiles.length === 0 ? <EmptyPanel text="No users or teachers waiting for approval." /> : profiles.map((profile) => (
         <View key={profile.accountId} style={styles.workflowCard}>
           <Text style={styles.cardTitle}>{profile.name} · {profile.status}</Text>
+          {profile.username ? <Text style={styles.cardDetail}>Login: @{profile.username} · Role: {profile.role || "Teacher"}</Text> : null}
           <Text style={styles.cardDetail}>Gender: {profile.gender || "—"} · Email: {profile.email}</Text>
           <Text style={styles.cardDetail}>Father Name: {profile.fatherName} · Mother Name: {profile.motherName}</Text>
           <Text style={styles.cardDetail}>ID Proof: {profile.idProofType ? `${profile.idProofType} (${profile.idProofNumber})` : "Uploaded"}</Text>
@@ -1377,7 +1413,7 @@ function WorkflowPage({ title, subtitle, onBack, children }) {
   );
 }
 
-function InputField({ label, value, onChangeText, keyboardType, multiline = false, style }) {
+function InputField({ label, value, onChangeText, keyboardType, multiline = false, secureTextEntry = false, autoCapitalize, style }) {
   return (
     <View style={[styles.fieldWrap, style]}>
       <Text style={styles.inputLabel}>{label}</Text>
@@ -1388,6 +1424,8 @@ function InputField({ label, value, onChangeText, keyboardType, multiline = fals
         placeholderTextColor="#9aa69e"
         keyboardType={keyboardType || "default"}
         multiline={multiline}
+        secureTextEntry={secureTextEntry}
+        autoCapitalize={autoCapitalize}
         style={multiline ? [styles.input, styles.multilineInput] : styles.input}
       />
     </View>

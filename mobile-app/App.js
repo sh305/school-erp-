@@ -17,7 +17,7 @@ import { VideoView, useVideoPlayer } from "expo-video";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as SecureStore from "expo-secure-store";
-import { erpModuleCards } from "../src/erpModules.js";
+import { erpModuleCards, getRbacModuleMenus } from "../src/erpModules.js";
 import { getMobileNavigation, getMobilePage, lmsStudentCollections } from "./src/mobileNavigation.js";
 import {
   DoubtScreen,
@@ -42,12 +42,62 @@ const palette = {
   red: "#a83b37",
 };
 
+function hasMobileDefaultRoleAccess(role, menuId) {
+  if (!role || role === "SuperAdmin" || role === "Principal") return true;
+  if (role === "Student" || role === "Teacher") return menuId.startsWith("lms-");
+  if (role === "Accountant") {
+    return menuId.startsWith("fee-") || menuId.startsWith("dues-") || menuId === "scholarships" || menuId === "expenses";
+  }
+  if (role === "Librarian") return menuId.startsWith("library-");
+  if (role === "HRMS") {
+    return ["employees", "departments-designations", "leave-requests", "salary-structures", "payroll-processing"].includes(menuId)
+      || menuId.startsWith("attendance") || menuId.startsWith("hrms-");
+  }
+  if (role === "LMS") {
+    return menuId.startsWith("lms-") || ["classes-sections", "subjects", "study-materials", "homework-assignments", "question-bank", "examinations", "exam-results"].includes(menuId);
+  }
+  if (role === "Transport") return menuId.startsWith("transport-");
+  return false;
+}
+
+function canViewMobileMenu(myPermissions, role, menuId) {
+  if (!menuId || menuId === "dashboard") return true;
+  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
+  if (myPermissions?.hasCustomPermissions) {
+    return (myPermissions.permissions || []).some(
+      (entry) => entry.canView && (entry.menuId === menuId || entry.permissionKey?.endsWith(`:${menuId}`)),
+    );
+  }
+  return hasMobileDefaultRoleAccess(role, menuId);
+}
+
+function filterMobileEntries(entries = [], myPermissions, role) {
+  return entries.flatMap((entry) => {
+    if (entry.children || entry.items) {
+      const sub = filterMobileEntries(entry.children || entry.items, myPermissions, role);
+      return sub.length ? [{ ...entry, ...(entry.children ? { children: sub } : { items: sub }) }] : [];
+    }
+    return canViewMobileMenu(myPermissions, role, entry.id) ? [entry] : [];
+  });
+}
+
+function canAccessMobileModule(id, myPermissions, role) {
+  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
+  const groups = filterMobileEntries(getMobileNavigation(id), myPermissions, role);
+  return groups.some((group) => {
+    const items = group.items || group.children;
+    if (items) return items.some((entry) => entry.id !== "dashboard");
+    return group.id && group.id !== "dashboard";
+  });
+}
+
 function AppShell() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState("Home");
   const [screen, setScreen] = useState("home");
   const [signedIn, setSignedIn] = useState(false);
   const [account, setAccount] = useState(null);
+  const [myPermissions, setMyPermissions] = useState(null);
   const [sessionError, setSessionError] = useState("");
   const [moduleId, setModuleId] = useState("lms");
   const [selectedPage, setSelectedPage] = useState(null);
@@ -62,9 +112,13 @@ function AppShell() {
         const token = await SecureStore.getItemAsync("school-erp-token");
         if (!token) return;
         setApiAccessToken(token);
-        const user = await apiRequest("/api/auth/me");
+        const [user, perms] = await Promise.all([
+          apiRequest("/api/auth/me"),
+          apiRequest("/api/auth/my-permissions").catch(() => null),
+        ]);
         if (active) {
           setAccount(user);
+          setMyPermissions(perms);
           setSignedIn(true);
         }
       } catch (error) {
@@ -76,7 +130,10 @@ function AppShell() {
   }, []);
 
   const module = erpModuleCards.find((entry) => entry.id === moduleId);
-  const moduleNavigation = useMemo(() => getMobileNavigation(moduleId), [moduleId]);
+  const moduleNavigation = useMemo(
+    () => filterMobileEntries(getMobileNavigation(moduleId), myPermissions, account?.role),
+    [moduleId, myPermissions, account?.role],
+  );
   const selectedLabel = screen === "page" ? selectedPage?.label : null;
 
   async function completeLogin(session, destination) {
@@ -84,7 +141,9 @@ function AppShell() {
     if (Platform.OS !== "web") {
       await SecureStore.setItemAsync("school-erp-token", session.accessToken);
     }
+    const perms = await apiRequest("/api/auth/my-permissions").catch(() => null);
     setAccount(session.user);
+    setMyPermissions(perms);
     setSignedIn(true);
     setSessionError("");
     if (destination === "admin") {
@@ -107,6 +166,7 @@ function AppShell() {
       if (Platform.OS !== "web") await SecureStore.deleteItemAsync("school-erp-token");
       setSignedIn(false);
       setAccount(null);
+      setMyPermissions(null);
       setSelectedPage(null);
       setTab("Home");
       setScreen("home");
@@ -119,13 +179,13 @@ function AppShell() {
   function navigateTab(nextTab) {
     setTab(nextTab);
     if (nextTab === "Home") setScreen("home");
-    if (nextTab === "Modules") setScreen(signedIn && ["SuperAdmin", "Principal"].includes(account?.role) ? "modules" : "login");
+    if (nextTab === "Modules") setScreen(signedIn && account?.role && account.role !== "Student" ? "modules" : "login");
     if (nextTab === "Profile") setScreen(signedIn ? "profile" : "login");
   }
 
   function openModules() {
     setTab("Modules");
-    setScreen(signedIn && ["SuperAdmin", "Principal"].includes(account?.role) ? "modules" : "login");
+    setScreen(signedIn && account?.role && account.role !== "Student" ? "modules" : "login");
   }
 
   function enterModule(id) {
@@ -205,7 +265,7 @@ function AppShell() {
           />
         )}
         {screen === "modules" && (
-          <ModulePicker account={account} onSelect={enterModule} />
+          <ModulePicker account={account} myPermissions={myPermissions} onSelect={enterModule} />
         )}
         {screen === "module" && module && (
           <ModuleScreen
@@ -448,14 +508,15 @@ function LoginScreen({ onLogin, onBack, expectedRole = "Administrator", initialE
   );
 }
 
-function ModulePicker({ account, onSelect }) {
+function ModulePicker({ account, myPermissions, onSelect }) {
+  const visibleModules = erpModuleCards.filter((item) => !item.disabled && canAccessMobileModule(item.id, myPermissions, account?.role));
   return (
     <PageScroll>
       <Text style={styles.eyebrow}>GREENFIELD ERP · ADMIN WORKSPACE</Text>
       <Text style={styles.pageTitle}>Your school, connected.</Text>
       <Text style={styles.bodyText}>Choose a module to open its tasks and records.</Text>
       <View style={styles.moduleGrid}>
-        {erpModuleCards.map((item, index) => (
+        {visibleModules.map((item, index) => (
           <Pressable key={item.id} onPress={() => onSelect(item.id)} style={styles.moduleCard}>
             <View style={[styles.moduleGlyph, { backgroundColor: moduleTones[index % moduleTones.length] }]}>
               <Text style={styles.moduleGlyphText}>{moduleGlyphs[item.id] || "◈"}</Text>
@@ -746,40 +807,46 @@ function FormField({ field, value, onChange }) {
 }
 
 function RolePermissionsScreen({ onBack }) {
-  const [roles, setRoles] = useState([]);
+  const [users, setUsers] = useState([]);
   const [records, setRecords] = useState([]);
-  const [roleCode, setRoleCode] = useState("SUPER_ADM");
-  const [cloneFrom, setCloneFrom] = useState("");
+  const [selectedUserId, setSelectedUserId] = useState("");
+  const [userSearch, setUserSearch] = useState("");
+  const [selectedModuleId, setSelectedModuleId] = useState("");
+  const [cloneFromUserId, setCloneFromUserId] = useState("");
   const [permissions, setPermissions] = useState({});
   const [dirty, setDirty] = useState(new Set());
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const modules = useMemo(() => getRbacModuleMenus(), []);
   const actions = [
     ["canView", "View"],
     ["canCreate", "Create"],
     ["canEdit", "Edit"],
+    ["canDelete", "Delete"],
+    ["canExport", "Export"],
     ["canApprove", "Approve"],
   ];
-  const roleOptions = [
-    { code: "SUPER_ADM", name: "Super Admin" },
-    ...roles.map((record) => ({ code: record.fields?.roleCode, name: record.fields?.roleName }))
-      .filter((role) => role.code && role.code !== "SUPER_ADM"),
-  ];
-  const selectedRole = roleOptions.find((role) => role.code === roleCode) || roleOptions[0];
-  const permissionKey = (id) => `mobile-module:${id}`;
 
   async function loadData() {
     setLoading(true);
     setError("");
     try {
-      const [roleData, permissionData] = await Promise.all([
-        apiRequest("/api/erp/roles-permissions/records"),
+      const [accountsData, permissionData] = await Promise.all([
+        apiRequest("/api/auth/accounts?activeOnly=true"),
         apiRequest("/api/erp/role-menu-permissions/records"),
       ]);
-      setRoles(Array.isArray(roleData) ? roleData : []);
+      const activeUsers = (Array.isArray(accountsData) ? accountsData : [])
+        .filter((account) => account.isActive !== false && account.role !== "SuperAdmin");
+      setUsers(activeUsers);
       setRecords(Array.isArray(permissionData) ? permissionData : []);
+      setSelectedUserId((current) => (
+        current && activeUsers.some((entry) => entry.id === current)
+          ? current
+          : activeUsers[0]?.id || ""
+      ));
+      setSelectedModuleId((current) => current || modules[0]?.id || "");
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -791,89 +858,108 @@ function RolePermissionsScreen({ onBack }) {
   useEffect(() => {
     const saved = {};
     for (const record of records) {
-      if (record.fields?.roleCode !== roleCode) continue;
+      if (!selectedUserId || record.fields?.userId !== selectedUserId) continue;
       saved[record.fields.permissionKey] = Object.fromEntries(
         actions.map(([key]) => [key, record.fields[key] === "true"]),
       );
     }
     setPermissions(saved);
     setDirty(new Set());
-  }, [records, roleCode]);
+  }, [records, selectedUserId]);
 
-  function updatePermission(targetModuleId, action, checked) {
-    const key = permissionKey(targetModuleId);
+  const selectedUser = users.find((entry) => entry.id === selectedUserId) || null;
+  const filteredUsers = users.filter((entry) =>
+    `${entry.displayName || ""} ${entry.username} ${entry.role}`.toLowerCase().includes(userSearch.trim().toLowerCase()),
+  );
+  const activeModule = modules.find((entry) => entry.id === selectedModuleId) || modules[0];
+  const visibleMenus = activeModule?.items || [];
+
+  function updatePermission(permissionKey, action, checked) {
     setPermissions((current) => {
-      const next = { ...current, [key]: { ...(current[key] || {}) } };
-      next[key][action] = checked;
-      if (action !== "canView" && checked) next[key].canView = true;
+      const next = { ...current, [permissionKey]: { ...(current[permissionKey] || {}) } };
+      next[permissionKey][action] = checked;
+      if (action !== "canView" && checked) next[permissionKey].canView = true;
       if (action === "canView" && !checked) {
-        actions.forEach(([actionKey]) => { next[key][actionKey] = false; });
+        actions.forEach(([actionKey]) => { next[permissionKey][actionKey] = false; });
       }
       return next;
     });
-    setDirty((current) => new Set(current).add(targetModuleId));
+    setDirty((current) => new Set(current).add(permissionKey));
     setNotice("");
   }
 
   function setViewOnly() {
     setPermissions((current) => {
       const next = { ...current };
-      erpModuleCards.forEach((module) => {
-        next[permissionKey(module.id)] = Object.fromEntries(actions.map(([key]) => [key, key === "canView"]));
+      visibleMenus.forEach((menu) => {
+        next[menu.id] = Object.fromEntries(actions.map(([key]) => [key, key === "canView"]));
       });
       return next;
     });
-    setDirty(new Set(erpModuleCards.map((module) => module.id)));
+    setDirty((current) => new Set([...current, ...visibleMenus.map((menu) => menu.id)]));
   }
 
-  function copyRolePermissions(sourceRoleCode) {
+  function copyUserPermissions(sourceUserId) {
     const next = { ...permissions };
     const source = {};
     records.forEach((record) => {
-      if (record.fields?.roleCode === sourceRoleCode && record.fields?.permissionKey?.startsWith("mobile-module:")) {
+      if (record.fields?.userId === sourceUserId) {
         source[record.fields.permissionKey] = record.fields;
       }
     });
-    erpModuleCards.forEach((module) => {
-      const key = permissionKey(module.id);
-      next[key] = Object.fromEntries(actions.map(([action]) => [action, source[key]?.[action] === "true"]));
+    visibleMenus.forEach((menu) => {
+      next[menu.id] = Object.fromEntries(actions.map(([action]) => [action, source[menu.id]?.[action] === "true"]));
     });
     setPermissions(next);
-    setDirty(new Set(erpModuleCards.map((module) => module.id)));
-    setCloneFrom("");
+    setDirty((current) => new Set([...current, ...visibleMenus.map((menu) => menu.id)]));
+    setCloneFromUserId("");
     setNotice("");
   }
 
   async function savePermissions() {
+    if (!selectedUser) return;
     setSaving(true);
     setError("");
     setNotice("");
+    const allMenus = modules.flatMap((mod) => mod.items.map((item) => ({ ...item, moduleId: mod.id, moduleName: mod.label })));
     try {
-      for (const module of erpModuleCards.filter((item) => dirty.has(item.id))) {
-        const key = permissionKey(module.id);
-        const permission = permissions[key] || {};
-        const fields = {
-          roleCode,
-          roleName: selectedRole?.name || "Super Admin",
-          permissionKey: key,
-          moduleId: module.id,
-          moduleName: module.label,
-          ...Object.fromEntries(actions.map(([key]) => [key, String(Boolean(permission[key]))])),
-        };
+      for (const permissionKey of dirty) {
+        const menu = allMenus.find((item) => item.id === permissionKey);
+        if (!menu) continue;
+        const permission = permissions[permissionKey] || {};
         const existing = records.find((record) =>
-          record.fields?.roleCode === roleCode && record.fields?.permissionKey === key,
+          record.fields?.userId === selectedUser.id && record.fields?.permissionKey === permissionKey,
         );
         const recordId = existing?.id || existing?.Id || existing?._id;
+        if (!actions.some(([actionKey]) => permission[actionKey]) && recordId) {
+          await apiRequest(`/api/erp/role-menu-permissions/records/${recordId}`, { method: "DELETE" });
+          continue;
+        }
+        if (!actions.some(([actionKey]) => permission[actionKey])) continue;
+        const fields = {
+          userId: selectedUser.id,
+          username: selectedUser.username,
+          userDisplayName: selectedUser.displayName || selectedUser.username,
+          userRole: selectedUser.role,
+          roleCode: selectedUser.username,
+          roleName: selectedUser.role,
+          permissionKey,
+          menuId: menu.menuId,
+          moduleId: menu.moduleId,
+          moduleName: menu.moduleName,
+          menuName: menu.label,
+          ...Object.fromEntries(actions.map(([key]) => [key, String(Boolean(permission[key]))])),
+        };
         await apiRequest(
           `/api/erp/role-menu-permissions/records${recordId ? `/${recordId}` : ""}`,
           {
             method: recordId ? "PUT" : "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ title: `${fields.roleName} · ${module.label}`, status: "Active", fields }),
+            body: JSON.stringify({ title: menu.label, status: "Active", fields }),
           },
         );
       }
-      setNotice("Role permissions saved.");
+      setNotice(`Permissions saved for ${selectedUser.displayName || selectedUser.username}.`);
       await loadData();
     } catch (requestError) {
       setError(requestError.message);
@@ -885,26 +971,59 @@ function RolePermissionsScreen({ onBack }) {
   return (
     <PageScroll>
       <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  User & Access Management</Text></Pressable>
-      <Text style={styles.eyebrow}>USER & ACCESS · ROLE SETTINGS</Text>
-      <Text style={styles.pageTitle}>Module access</Text>
-      <NoticeCard title="Simple school roles" body="Choose what each role can do in a module. Permissions are saved as demo settings and are not enforced by login or the API." />
+      <Text style={styles.eyebrow}>USER & ACCESS · USER PERMISSIONS</Text>
+      <Text style={styles.pageTitle}>Menu permissions</Text>
+      <NoticeCard title="Live user permissions" body="Only Principal-approved active users appear here. Checked menus and actions apply immediately when that user logs in." />
       {!!notice && <Text style={styles.successText}>{notice}</Text>}
       {!!error && <ErrorCard error={error} onRetry={loadData} />}
-      <Text style={styles.inputLabel}>Choose a role</Text>
+      <FieldInput label="Search approved user" value={userSearch} onChangeText={setUserSearch} />
+      <Text style={styles.inputLabel}>Selected user</Text>
       <View style={styles.optionWrap}>
-        {roleOptions.map((role) => <Pressable key={role.code} onPress={() => setRoleCode(role.code)} style={[styles.optionChip, roleCode === role.code && styles.optionChipActive]}><Text style={[styles.optionText, roleCode === role.code && styles.optionTextActive]}>{role.name}</Text></Pressable>)}
+        {filteredUsers.map((entry) => (
+          <Pressable
+            key={entry.id}
+            onPress={() => { setSelectedUserId(entry.id); setNotice(""); }}
+            style={[styles.optionChip, selectedUserId === entry.id && styles.optionChipActive]}
+          >
+            <Text style={[styles.optionText, selectedUserId === entry.id && styles.optionTextActive]}>
+              {entry.displayName || entry.username} (@{entry.username}) · {entry.role}
+            </Text>
+          </Pressable>
+        ))}
       </View>
-      <Text style={styles.inputLabel}>Copy another role's access (optional)</Text>
-      <View style={styles.optionWrap}>{roleOptions.filter((role) => role.code !== roleCode).map((role) => <Pressable key={role.code} onPress={() => setCloneFrom(role.code)} style={[styles.optionChip, cloneFrom === role.code && styles.optionChipActive]}><Text style={[styles.optionText, cloneFrom === role.code && styles.optionTextActive]}>{role.name}</Text></Pressable>)}</View>
+      <Text style={styles.inputLabel}>Filter by module</Text>
+      <View style={styles.optionWrap}>
+        {modules.map((mod) => (
+          <Pressable
+            key={mod.id}
+            onPress={() => setSelectedModuleId(mod.id)}
+            style={[styles.optionChip, selectedModuleId === mod.id && styles.optionChipActive]}
+          >
+            <Text style={[styles.optionText, selectedModuleId === mod.id && styles.optionTextActive]}>{mod.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {users.length > 1 && (
+        <>
+          <Text style={styles.inputLabel}>Copy permissions from user (optional)</Text>
+          <View style={styles.optionWrap}>
+            {users.filter((entry) => entry.id !== selectedUserId).map((entry) => (
+              <Pressable key={entry.id} onPress={() => setCloneFromUserId(entry.id)} style={[styles.optionChip, cloneFromUserId === entry.id && styles.optionChipActive]}>
+                <Text style={[styles.optionText, cloneFromUserId === entry.id && styles.optionTextActive]}>{entry.displayName || entry.username} (@{entry.username})</Text>
+              </Pressable>
+            ))}
+          </View>
+        </>
+      )}
       <View style={styles.buttonRow}>
-        <SecondaryButton label="Set all to view-only" onPress={setViewOnly} />
-        <SecondaryButton label="Copy selected role" onPress={() => cloneFrom && copyRolePermissions(cloneFrom)} />
+        <SecondaryButton label="Set module view-only" onPress={setViewOnly} />
+        <SecondaryButton label="Copy selected user" onPress={() => cloneFromUserId && copyUserPermissions(cloneFromUserId)} />
       </View>
-      {loading ? <Text style={styles.bodyText}>Loading roles and access settings…</Text> : erpModuleCards.map((module) => {
-        const permission = permissions[permissionKey(module.id)] || {};
+      {loading ? <Text style={styles.bodyText}>Loading approved users and permissions…</Text> : visibleMenus.map((menu) => {
+        const permission = permissions[menu.id] || {};
         return (
-          <View key={module.id} style={styles.permissionCard}>
-            <Text style={styles.cardTitle}>{module.label}</Text>
+          <View key={menu.id} style={styles.permissionCard}>
+            <Text style={styles.cardTitle}>{menu.label}</Text>
             <View style={styles.permissionActions}>
               {actions.map(([key, label]) => {
                 const checked = Boolean(permission[key]);
@@ -915,7 +1034,7 @@ function RolePermissionsScreen({ onBack }) {
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked, disabled }}
                     disabled={disabled}
-                    onPress={() => updatePermission(module.id, key, !checked)}
+                    onPress={() => updatePermission(menu.id, key, !checked)}
                     style={[styles.permissionAction, checked && styles.permissionActionChecked, disabled && styles.permissionActionDisabled]}
                   >
                     <Text style={[styles.permissionMark, checked && styles.optionTextActive]}>{checked ? "✓" : "○"}</Text>
@@ -927,7 +1046,7 @@ function RolePermissionsScreen({ onBack }) {
           </View>
         );
       })}
-      <PrimaryButton label={saving ? "Saving permissions…" : "Save permissions"} disabled={saving || dirty.size === 0} onPress={savePermissions} />
+      <PrimaryButton label={saving ? "Saving permissions…" : "Save permissions"} disabled={saving || !selectedUser || dirty.size === 0} onPress={savePermissions} />
     </PageScroll>
   );
 }
@@ -997,7 +1116,7 @@ function AccountManagementScreen({ onBack }) {
       <FieldInput label="Temporary password (12+ characters)" value={values.password} onChangeText={(text) => setValues((current) => ({ ...current, password: text }))} secureTextEntry />
       <Text style={styles.inputLabel}>Account role</Text>
       <View style={styles.optionWrap}>
-        {["Principal", "Teacher", "Student", "OfficeStaff", "Librarian", "Accountant"].map((role) => (
+        {["Principal", "Teacher", "Accountant", "Librarian", "Student", "HRMS", "LMS", "Transport"].map((role) => (
           <Choice key={role} label={role} active={values.role === role} onPress={() => setValues((current) => ({ ...current, role }))} />
         ))}
       </View>
@@ -1034,8 +1153,8 @@ function AccountManagementScreen({ onBack }) {
       </View>
       {loading ? <Text style={styles.bodyText}>Loading accounts…</Text> : accounts.map((account) => (
         <View key={account.id} style={styles.recordCard}>
-          <Text style={styles.recordTitle}>{account.displayName} · {account.role}</Text>
-          <Text style={styles.recordDetail}>{account.username}{account.grade ? ` · Grade ${account.grade} ${account.section || ""}` : ""}{account.branchCode ? ` · Branch ${account.branchCode}` : ""}</Text>
+          <Text style={styles.recordTitle}>{account.displayName} · {account.role}{account.isActive === false ? " (Waiting approval)" : ""}</Text>
+          <Text style={styles.recordDetail}>@{account.username}{account.grade ? ` · Grade ${account.grade} ${account.section || ""}` : ""}{account.branchCode ? ` · Branch ${account.branchCode}` : ""}</Text>
         </View>
       ))}
     </PageScroll>
