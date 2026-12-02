@@ -41,7 +41,10 @@ public sealed record TeacherProfileResponse(
     string? ReviewNote,
     string? BranchCode = null,
     string? Username = null,
-    string? Role = null);
+    string? Role = null,
+    string? Grade = null,
+    string? Section = null,
+    bool IsDeactivated = false);
 
 /// <summary>Principal's decision on a teacher profile or leave request.</summary>
 public sealed record ReviewDecisionRequest(string Decision, string? Note);

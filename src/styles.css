@@ -893,6 +893,29 @@ tbody tr:last-child td { border-bottom: 0; }
 .pdf-preview-full { width: 100%; height: 74vh; border: 0; border-radius: 8px; background: #ffffff; }
 .table-page-size { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 600; color: #67766c; }
 .table-page-size select { padding: 5px 8px; border: 1px solid #e4e9e3; border-radius: 5px; background: #ffffff; color: #43564a; font: 10px "DM Sans", sans-serif; outline: none; }
+.badge-red { background: #fbeeed; color: #a13d34; border: 1px solid #f2ccc8; }
+.badge-red i { background: #c94a3f; }
+.row-deactivated { background: #fcf8f8; }
+.table-actions-icons { display: inline-flex; align-items: center; gap: 6px; }
+.action-icon-btn { position: relative; width: 28px; height: 28px; display: inline-grid; place-items: center; padding: 0; border: 1px solid #e3ebe5; border-radius: 7px; background: #ffffff; cursor: pointer; transition: background .14s ease, border-color .14s ease, transform .12s ease; }
+.action-icon-btn:hover { background: #f2f6f3; border-color: #c9d9ce; transform: translateY(-1px); }
+.action-icon-btn:disabled { opacity: 0.45; cursor: wait; transform: none; }
+.action-edit, .action-view-password { color: #203c86; }
+.action-deactivate { color: #cf342b; }
+.action-activate { color: #27684f; }
+.action-icon-btn[data-tooltip]::after { content: attr(data-tooltip); position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); padding: 4px 8px; border-radius: 5px; background: #19342d; color: #ffffff; font-size: 10px; font-weight: 600; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .14s ease; z-index: 30; }
+.action-icon-btn[data-tooltip]:hover::after, .action-icon-btn[data-tooltip]:focus-visible::after { opacity: 1; }
+.password-reveal-modal { width: min(92vw, 440px); padding: 22px 24px 18px; border-radius: 12px; background: #ffffff; border: 1px solid #dce5de; box-shadow: 0 20px 56px #12281f48; }
+.password-reveal-modal h3 { margin: 0 0 14px; font-size: 17px; font-weight: 600; color: #222d29; }
+.password-reveal-row { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.password-reveal-value { padding: 8px 14px; border: 1px solid #dce5de; border-radius: 7px; background: #f9fbf9; color: #19342d; font-size: 15px; font-weight: 600; letter-spacing: .2px; }
+.password-copy-btn { width: 32px; height: 32px; display: inline-grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: #67766e; cursor: pointer; }
+.password-copy-btn:hover { background: #edf3ee; color: #244e3b; }
+.password-copied-tag { font-size: 11px; font-weight: 600; color: #2a7055; }
+.password-reveal-note { margin: 0 0 18px; font-size: 12px; color: #68756e; line-height: 1.45; }
+.password-reveal-actions { display: flex; justify-content: flex-end; }
+.password-close-link { padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: #203c86; font-size: 13px; font-weight: 600; cursor: pointer; }
+.password-close-link:hover { background: #eef2fa; }
 @media (max-width: 820px) {
   .verify-cards-grid { grid-template-columns: 1fr; }
 }

@@ -8,6 +8,7 @@ import {
   ArrowDownRight,
   ArrowRight,
   ArrowUpRight,
+  Ban,
   Bell,
   BookOpen,
   Building2,
@@ -21,6 +22,7 @@ import {
   CircleHelp,
   ClipboardCheck,
   Clock3,
+  Copy,
   CreditCard,
   Download,
   Eye,
@@ -2149,7 +2151,7 @@ function FilePreviewModal({ preview, onClose }) {
   );
 }
 
-function AuthenticatedFilePreviewThumb({ fileId, alt, emptyLabel = "—", onOpenPreview }) {
+function AuthenticatedFilePreviewThumb({ fileId, alt, emptyLabel = "—", className = "table-thumb-btn", onOpenPreview }) {
   const [src, setSrc] = useState("");
   const [isPdf, setIsPdf] = useState(false);
 
@@ -2183,7 +2185,7 @@ function AuthenticatedFilePreviewThumb({ fileId, alt, emptyLabel = "—", onOpen
   return (
     <button
       type="button"
-      className="upload-preview-thumb table-thumb-btn"
+      className={`upload-preview-thumb ${className}`}
       title="Click to view full image"
       aria-label={`${alt} — Click to view full image`}
       onClick={() => onOpenPreview?.({ url: src, title: alt, isPdf })}
@@ -2198,6 +2200,65 @@ function AuthenticatedFilePreviewThumb({ fileId, alt, emptyLabel = "—", onOpen
   );
 }
 
+function PasswordRevealModal({ modal, onClose }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+    if (!modal) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modal?.accountId, onClose]);
+
+  if (!modal) return null;
+
+  async function copyPassword() {
+    try {
+      await navigator.clipboard.writeText(modal.password);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop image-preview-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Password of ${modal.username}`}
+      onClick={onClose}
+    >
+      <div className="password-reveal-modal" onClick={(event) => event.stopPropagation()}>
+        <h3>Password of {modal.username}</h3>
+        <div className="password-reveal-row">
+          <div className="password-reveal-value">{modal.password}</div>
+          <button
+            type="button"
+            className="password-copy-btn"
+            onClick={copyPassword}
+            title="Copy password"
+            aria-label="Copy password"
+          >
+            {copied ? <Check size={16} /> : <Copy size={16} />}
+          </button>
+          {copied && <span className="password-copied-tag">Copied!</span>}
+        </div>
+        <p className="password-reveal-note">
+          This view is recorded. The password is hidden again after {modal.secondsLeft} second{modal.secondsLeft === 1 ? "" : "s"}.
+        </p>
+        <div className="password-reveal-actions">
+          <button type="button" className="password-close-link" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const STAFF_ROLE_OPTIONS = ["Principal", "Teacher", "Accountant", "Librarian", "Student", "HRMS", "LMS", "Transport"];
 
 function TeacherProfileFormFields({
@@ -2209,6 +2270,9 @@ function TeacherProfileFormFields({
   setIdProofFile,
   includeCredentials = false,
   resetKey = 0,
+  isEditing = false,
+  existingPhotoFileId = "",
+  existingIdProofFileId = "",
 }) {
   const [showPassword, setShowPassword] = useState(false);
   const [idProofPreviewUrl, setIdProofPreviewUrl] = useState("");
@@ -2304,13 +2368,13 @@ function TeacherProfileFormFields({
               Password
               <span className="password-input-wrap">
                 <input
-                  required
-                  minLength={12}
+                  required={!isEditing}
+                  minLength={values.password ? 12 : undefined}
                   autoComplete="new-password"
                   type={showPassword ? "text" : "password"}
                   value={values.password}
                   onChange={(event) => setValues((current) => ({ ...current, password: event.target.value }))}
-                  placeholder="12+ chars with letters & numbers"
+                  placeholder={isEditing ? "Leave blank to keep existing password" : "12+ chars with letters & numbers"}
                 />
                 <button
                   type="button"
@@ -2396,12 +2460,12 @@ function TeacherProfileFormFields({
               key={`id-proof-${resetKey}`}
               type="file"
               accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"
-              required
+              required={!isEditing}
               onChange={(event) => setIdProofFile(event.target.files?.[0] ?? null)}
             />
-            <small>{idProofFile ? idProofFile.name : "Choose Aadhar / PAN / Voter ID / Driving Licence file"}</small>
+            <small>{idProofFile ? idProofFile.name : isEditing && existingIdProofFileId ? "Keep existing ID proof or choose new file" : "Choose Aadhar / PAN / Voter ID / Driving Licence file"}</small>
           </label>
-          {idProofPreviewUrl && (
+          {idProofPreviewUrl ? (
             <button
               type="button"
               className="upload-preview-thumb upload-preview-thumb-below"
@@ -2423,7 +2487,14 @@ function TeacherProfileFormFields({
               )}
               <span className="upload-preview-hover">Click to view full image</span>
             </button>
-          )}
+          ) : isEditing && existingIdProofFileId ? (
+            <AuthenticatedFilePreviewThumb
+              fileId={existingIdProofFileId}
+              alt={`${values.name || "User"} · Saved ID Proof`}
+              className="upload-preview-thumb-below"
+              onOpenPreview={setPreviewModal}
+            />
+          ) : null}
         </div>
         <div className="upload-field-stack">
           <label className="setup-file-field">
@@ -2432,12 +2503,12 @@ function TeacherProfileFormFields({
               key={`photo-${resetKey}`}
               type="file"
               accept="image/jpeg,image/png,.jpg,.jpeg,.png"
-              required
+              required={!isEditing}
               onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)}
             />
-            <small>{photoFile ? photoFile.name : "Choose JPEG or PNG photo"}</small>
+            <small>{photoFile ? photoFile.name : isEditing && existingPhotoFileId ? "Keep existing photo or choose new file" : "Choose JPEG or PNG photo"}</small>
           </label>
-          {photoPreviewUrl && (
+          {photoPreviewUrl ? (
             <button
               type="button"
               className="upload-preview-thumb upload-preview-thumb-below"
@@ -2452,7 +2523,14 @@ function TeacherProfileFormFields({
               <img src={photoPreviewUrl} alt={photoFile?.name || "Uploaded photo"} />
               <span className="upload-preview-hover">Click to view full image</span>
             </button>
-          )}
+          ) : isEditing && existingPhotoFileId ? (
+            <AuthenticatedFilePreviewThumb
+              fileId={existingPhotoFileId}
+              alt={`${values.name || "User"} · Saved Photo`}
+              className="upload-preview-thumb-below"
+              onOpenPreview={setPreviewModal}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -2480,6 +2558,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
   };
   const [profiles, setProfiles] = useState([]);
   const [values, setValues] = useState(emptyForm);
+  const [editingProfile, setEditingProfile] = useState(null);
   const [photoFile, setPhotoFile] = useState(null);
   const [idProofFile, setIdProofFile] = useState(null);
   const [resetKey, setResetKey] = useState(0);
@@ -2488,10 +2567,13 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [tablePreviewModal, setTablePreviewModal] = useState(null);
+  const [passwordModal, setPasswordModal] = useState(null);
+  const [busyActionId, setBusyActionId] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const formRef = useRef(null);
 
   async function loadData() {
     setLoading(true);
@@ -2508,21 +2590,119 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
 
   useEffect(() => {
     setValues(emptyForm);
+    setEditingProfile(null);
     setPhotoFile(null);
     setIdProofFile(null);
     setResetKey((current) => current + 1);
     setSearch("");
     setPage(1);
+    setPasswordModal(null);
     loadData();
   }, [activeBranch, mode]);
 
+  useEffect(() => {
+    if (!passwordModal) return undefined;
+    const timer = window.setInterval(() => {
+      setPasswordModal((current) => {
+        if (!current) return null;
+        if (current.secondsLeft <= 1) return null;
+        return { ...current, secondsLeft: current.secondsLeft - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [Boolean(passwordModal)]);
+
+  function resetFormState() {
+    setEditingProfile(null);
+    setValues(emptyForm);
+    setPhotoFile(null);
+    setIdProofFile(null);
+    setResetKey((current) => current + 1);
+  }
+
+  function startEdit(profile) {
+    setEditingProfile(profile);
+    setValues({
+      username: profile.username || "",
+      password: "",
+      role: profile.role || (isUserMode ? "" : "Teacher"),
+      grade: profile.grade || "",
+      section: profile.section || "",
+      name: profile.name || "",
+      fatherName: profile.fatherName || "",
+      motherName: profile.motherName || "",
+      gender: profile.gender || "",
+      address: profile.address || "",
+      email: profile.email || "",
+      idProofType: profile.idProofType || "",
+      idProofNumber: profile.idProofNumber || "",
+    });
+    setPhotoFile(null);
+    setIdProofFile(null);
+    setResetKey((current) => current + 1);
+    setError("");
+    setNotice("");
+    setFormOpen(true);
+    window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 40);
+  }
+
+  async function toggleDeactivate(profile) {
+    const nextDeactivated = !profile.isDeactivated;
+    setBusyActionId(profile.accountId);
+    setError("");
+    setNotice("");
+    try {
+      await readApiResponse(await apiFetch(`/api/auth/accounts/${encodeURIComponent(profile.accountId)}/deactivate`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isDeactivated: nextDeactivated }),
+      }));
+      setNotice(
+        nextDeactivated
+          ? `@${profile.username || profile.name} has been deactivated and sign-in is blocked.`
+          : `@${profile.username || profile.name} has been reactivated and can sign in again.`,
+      );
+      await loadData();
+      onContextChanged?.();
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusyActionId("");
+    }
+  }
+
+  async function revealPassword(profile) {
+    setBusyActionId(profile.accountId);
+    setError("");
+    try {
+      const data = await readApiResponse(
+        await apiFetch(`/api/auth/accounts/${encodeURIComponent(profile.accountId)}/password`),
+      );
+      setPasswordModal({
+        accountId: profile.accountId,
+        username: data.username || profile.username || profile.name,
+        password: data.password,
+        secondsLeft: 30,
+      });
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusyActionId("");
+    }
+  }
+
   async function submitStaff(event) {
     event.preventDefault();
-    if (!values.username?.trim() || !values.password || !values.role || !values.gender || !values.idProofType || !photoFile || !idProofFile) {
-      setError("Please fill Username, Password, Role, Gender, ID Proof, and upload both Photo and ID Proof document.");
+    const isEditing = Boolean(editingProfile);
+    if (!values.username?.trim() || !values.role || !values.gender || !values.idProofType || (!isEditing && (!values.password || !photoFile || !idProofFile))) {
+      setError(
+        isEditing
+          ? "Please fill Name, Father Name, Mother Name, Gender, Email, Username, Role, ID Proof, and Address."
+          : "Please fill Username, Password, Role, Gender, ID Proof, and upload both Photo and ID Proof document.",
+      );
       return;
     }
-    if (values.password.length < 12 || !/[a-zA-Z]/.test(values.password) || !/\d/.test(values.password)) {
+    if (values.password && (values.password.length < 12 || !/[a-zA-Z]/.test(values.password) || !/\d/.test(values.password))) {
       setError("Password must be at least 12 characters and include both letters and numbers.");
       return;
     }
@@ -2535,19 +2715,25 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
     setNotice("");
     const formData = new FormData();
     Object.entries(values).forEach(([key, value]) => formData.append(key, value ?? ""));
-    formData.append("photo", photoFile);
-    formData.append("idProof", idProofFile);
+    if (photoFile) formData.append("photo", photoFile);
+    if (idProofFile) formData.append("idProof", idProofFile);
     try {
-      const created = await readApiResponse(await apiFetch("/api/hrms/profiles/staff", {
-        method: "POST",
-        body: formData,
-      }));
-      setValues(emptyForm);
-      setPhotoFile(null);
-      setIdProofFile(null);
-      setResetKey((current) => current + 1);
-      setPage(1);
-      setNotice(`${created.name} (@${created.username}) created and sent to Principal for approval before login is enabled.`);
+      if (isEditing) {
+        const updated = await readApiResponse(await apiFetch(`/api/hrms/profiles/staff/${encodeURIComponent(editingProfile.accountId)}`, {
+          method: "PUT",
+          body: formData,
+        }));
+        resetFormState();
+        setNotice(`${updated.name} (@${updated.username}) updated successfully.`);
+      } else {
+        const created = await readApiResponse(await apiFetch("/api/hrms/profiles/staff", {
+          method: "POST",
+          body: formData,
+        }));
+        resetFormState();
+        setPage(1);
+        setNotice(`${created.name} (@${created.username}) created and sent to Principal for approval before login is enabled.`);
+      }
       await loadData();
       onContextChanged?.();
     } catch (requestError) {
@@ -2570,6 +2756,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
       profile.idProofType,
       profile.idProofNumber,
       profile.status,
+      profile.isDeactivated ? "deactivated" : "",
     ].some((value) => (value || "").toLowerCase().includes(query));
   });
   const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize));
@@ -2591,7 +2778,19 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
               : "Create staff & teacher profiles with login credentials, ID proof & photo. Profiles go to the Principal for verification before login & attendance are enabled."}
           </p>
         </div>
-        <button type="button" className="button button-primary" onClick={() => setFormOpen((open) => !open)}>
+        <button
+          type="button"
+          className="button button-primary"
+          onClick={() => {
+            if (formOpen) {
+              resetFormState();
+              setFormOpen(false);
+            } else {
+              resetFormState();
+              setFormOpen(true);
+            }
+          }}
+        >
           <Plus size={15} /> {formOpen ? "Hide form" : (isUserMode ? "Create user" : "Create staff & teacher")}
         </button>
       </div>
@@ -2600,13 +2799,31 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
 
       {formOpen && (
-        <form className="panel erp-record-form" onSubmit={submitStaff}>
+        <form ref={formRef} className="panel erp-record-form" onSubmit={submitStaff}>
           <div className="panel-heading">
             <div>
-              <p className="eyebrow">{isUserMode ? "NEW USER ACCOUNT" : "NEW STAFF / TEACHER PROFILE"}</p>
-              <h2>{isUserMode ? "Create user" : "Create staff & teacher"}</h2>
+              <p className="eyebrow">
+                {editingProfile
+                  ? (isUserMode ? "EDIT USER ACCOUNT" : "EDIT STAFF / TEACHER PROFILE")
+                  : (isUserMode ? "NEW USER ACCOUNT" : "NEW STAFF / TEACHER PROFILE")}
+              </p>
+              <h2>
+                {editingProfile
+                  ? (isUserMode ? "Update user" : "Update staff & teacher")
+                  : (isUserMode ? "Create user" : "Create staff & teacher")}
+              </h2>
             </div>
-            <button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => {
+                resetFormState();
+                setFormOpen(false);
+              }}
+              aria-label="Close form"
+            >
+              <X size={18} />
+            </button>
           </div>
           <TeacherProfileFormFields
             values={values}
@@ -2617,11 +2834,27 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
             setIdProofFile={setIdProofFile}
             includeCredentials
             resetKey={resetKey}
+            isEditing={Boolean(editingProfile)}
+            existingPhotoFileId={editingProfile?.photoFileId || ""}
+            existingIdProofFileId={editingProfile?.idProofFileId || ""}
           />
           <div className="record-form-actions">
-            <button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button>
+            <button
+              type="button"
+              className="button button-outline"
+              onClick={() => {
+                resetFormState();
+                if (!editingProfile) setFormOpen(false);
+              }}
+            >
+              Cancel
+            </button>
             <button type="submit" className="button button-primary" disabled={saving}>
-              {saving ? "Creating..." : (isUserMode ? "Create user" : "Create staff & teacher")}
+              {saving
+                ? (editingProfile ? "Updating..." : "Creating...")
+                : editingProfile
+                  ? "Update"
+                  : (isUserMode ? "Create user" : "Create staff & teacher")}
             </button>
           </div>
         </form>
@@ -2666,11 +2899,12 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
                 <th>USER PROFILE</th>
                 <th>USER ID PROOF</th>
                 <th>VERIFICATION</th>
+                <th>ACTIONS</th>
               </tr>
             </thead>
             <tbody>
               {pagedProfiles.map((profile) => (
-                <tr key={profile.accountId}>
+                <tr key={profile.accountId} className={profile.isDeactivated ? "row-deactivated" : ""}>
                   <td><strong className="record-title">{profile.name}</strong></td>
                   <td>{profile.fatherName || "—"}</td>
                   <td><strong>{profile.username ? `@${profile.username}` : "—"}</strong></td>
@@ -2694,14 +2928,56 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
                     />
                   </td>
                   <td>
-                    <span className={`badge ${profile.status === "Approved" ? "badge-green" : "badge-amber"}`}>
-                      <i />{profile.status === "Pending" ? "Waiting for approval" : profile.status}
-                    </span>
+                    {profile.isDeactivated ? (
+                      <span className="badge badge-red"><i />Deactivated</span>
+                    ) : (
+                      <span className={`badge ${profile.status === "Approved" ? "badge-green" : "badge-amber"}`}>
+                        <i />{profile.status === "Pending" ? "Waiting for approval" : profile.status}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    <div className="table-actions-icons">
+                      <button
+                        type="button"
+                        className="action-icon-btn action-edit"
+                        data-tooltip="Edit"
+                        title="Edit"
+                        aria-label={`Edit ${profile.name}`}
+                        onClick={() => startEdit(profile)}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                      {isUserMode && (
+                        <button
+                          type="button"
+                          className={`action-icon-btn ${profile.isDeactivated ? "action-activate" : "action-deactivate"}`}
+                          data-tooltip={profile.isDeactivated ? "Activate (allow sign-in)" : "Deactivate (block sign-in)"}
+                          title={profile.isDeactivated ? "Activate (allow sign-in)" : "Deactivate (block sign-in)"}
+                          aria-label={`${profile.isDeactivated ? "Activate" : "Deactivate"} ${profile.name}`}
+                          disabled={busyActionId === profile.accountId}
+                          onClick={() => toggleDeactivate(profile)}
+                        >
+                          {profile.isDeactivated ? <Check size={15} /> : <Ban size={15} />}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="action-icon-btn action-view-password"
+                        data-tooltip="Show password"
+                        title="Show password"
+                        aria-label={`Show password for ${profile.username || profile.name}`}
+                        disabled={busyActionId === profile.accountId}
+                        onClick={() => revealPassword(profile)}
+                      >
+                        <Eye size={15} />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
-              {!loading && !filteredProfiles.length && <tr><td className="empty-row" colSpan="11">{profiles.length ? "No records match your search." : "No staff or user profiles created yet."}</td></tr>}
-              {loading && <tr><td className="empty-row" colSpan="11">Loading profiles…</td></tr>}
+              {!loading && !filteredProfiles.length && <tr><td className="empty-row" colSpan="12">{profiles.length ? "No records match your search." : "No staff or user profiles created yet."}</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="12">Loading profiles…</td></tr>}
             </tbody>
           </table>
         </div>
@@ -2716,6 +2992,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
       </div>
 
       <FilePreviewModal preview={tablePreviewModal} onClose={() => setTablePreviewModal(null)} />
+      <PasswordRevealModal modal={passwordModal} onClose={() => setPasswordModal(null)} />
     </>
   );
 }

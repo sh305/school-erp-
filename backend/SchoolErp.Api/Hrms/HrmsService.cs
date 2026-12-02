@@ -50,6 +50,24 @@ public interface IHrmsService
         IFormFile idProof,
         string? branchCode,
         CancellationToken cancellationToken);
+    Task<HrmsResult<TeacherProfileResponse>> UpdateStaffProfileAsync(
+        string accountId,
+        string username,
+        string? password,
+        string role,
+        string? grade,
+        string? section,
+        string name,
+        string fatherName,
+        string motherName,
+        string gender,
+        string email,
+        string address,
+        string idProofType,
+        string idProofNumber,
+        IFormFile? photo,
+        IFormFile? idProof,
+        CancellationToken cancellationToken);
     Task<TeacherProfileResponse?> ReviewProfileAsync(
         string accountId,
         string reviewerId,
@@ -232,7 +250,7 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
             .SortByDescending(item => item.SubmittedAtUtc)
             .Limit(300)
             .ToListAsync(cancellationToken);
-        return profiles.Select(ToResponse).ToArray();
+        return profiles.Select(profile => ToResponse(profile)).ToArray();
     }
 
     public async Task<IReadOnlyList<TeacherProfileResponse>> GetAllProfilesAsync(
@@ -256,7 +274,20 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
             .SortByDescending(item => item.SubmittedAtUtc)
             .Limit(300)
             .ToListAsync(cancellationToken);
-        return profiles.Select(ToResponse).ToArray();
+
+        var accountIds = profiles.Select(p => p.AccountId).Distinct().ToArray();
+        var accountMap = accountIds.Length == 0
+            ? new Dictionary<string, AuthAccount>()
+            : (await _accounts.Find(Builders<AuthAccount>.Filter.In(a => a.Id, accountIds))
+                .ToListAsync(cancellationToken))
+                .Where(a => a.Id is not null)
+                .ToDictionary(a => a.Id!);
+
+        return profiles.Select(profile =>
+        {
+            accountMap.TryGetValue(profile.AccountId, out var acc);
+            return ToResponse(profile, acc);
+        }).ToArray();
     }
 
     public Task<HrmsResult<TeacherProfileResponse>> SubmitProfileAsync(
@@ -373,6 +404,134 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
         return result;
     }
 
+    public async Task<HrmsResult<TeacherProfileResponse>> UpdateStaffProfileAsync(
+        string accountId,
+        string username,
+        string? password,
+        string role,
+        string? grade,
+        string? section,
+        string name,
+        string fatherName,
+        string motherName,
+        string gender,
+        string email,
+        string address,
+        string idProofType,
+        string idProofNumber,
+        IFormFile? photo,
+        IFormFile? idProof,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(username) || username.Trim().Length > 80)
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Provide a valid login username (up to 80 characters).");
+        }
+        var canonicalRole = AuthEndpoints.AllowedSchoolRoles
+            .FirstOrDefault(r => r.Equals(role?.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (canonicalRole is null)
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Select a valid Role (Principal, Teacher, Accountant, Librarian, Student, HRMS, LMS, or Transport).");
+        }
+        if (canonicalRole == "Student" && (string.IsNullOrWhiteSpace(grade) || string.IsNullOrWhiteSpace(section)))
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Student accounts require Grade / Class and Section.");
+        }
+        if (!ValidateTextInputs(name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, out var textError, out var normalizedGender, out var normalizedProofType))
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest, textError);
+        }
+        if (photo is not null && !IsAllowedFile(photo, true))
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Upload a valid JPEG or PNG photo.");
+        }
+        if (idProof is not null && !IsAllowedFile(idProof, false))
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status400BadRequest,
+                "Upload a valid ID proof (JPEG, PNG, or PDF).");
+        }
+
+        var existingProfile = await _profiles.Find(item => item.AccountId == accountId).FirstOrDefaultAsync(cancellationToken);
+        if (existingProfile is null)
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, StatusCodes.Status404NotFound, "Staff/user profile not found.");
+        }
+
+        var (updatedAccount, accountError, accountStatus) = await accountService.UpdateAsync(
+            accountId, username, name, canonicalRole, string.IsNullOrWhiteSpace(password) ? null : password, grade, section, cancellationToken);
+        if (updatedAccount is null)
+        {
+            return new HrmsResult<TeacherProfileResponse>(null, accountStatus, accountError ?? "Could not update user account.");
+        }
+
+        var oldPhotoId = existingProfile.PhotoFileId;
+        var oldProofId = existingProfile.IdProofFileId;
+        var newPhotoId = photo is not null ? await StoreFileAsync(photo, "teacher-photo", cancellationToken) : oldPhotoId;
+        var newProofId = idProof is not null ? await StoreFileAsync(idProof, "teacher-id-proof", cancellationToken) : oldProofId;
+
+        existingProfile.Name = name.Trim();
+        existingProfile.FatherName = fatherName.Trim();
+        existingProfile.MotherName = motherName.Trim();
+        existingProfile.Gender = normalizedGender;
+        existingProfile.Email = email.Trim();
+        existingProfile.Address = address.Trim();
+        existingProfile.IdProofType = normalizedProofType;
+        existingProfile.IdProofNumber = idProofNumber.Trim();
+        existingProfile.Username = updatedAccount.Username;
+        existingProfile.Role = updatedAccount.Role;
+        existingProfile.PhotoFileId = newPhotoId;
+        existingProfile.IdProofFileId = newProofId;
+
+        await _profiles.ReplaceOneAsync(item => item.AccountId == accountId, existingProfile, cancellationToken: cancellationToken);
+
+        if (photo is not null && !string.IsNullOrEmpty(oldPhotoId) && oldPhotoId != newPhotoId)
+        {
+            try { await _documents.DeleteAsync(new ObjectId(oldPhotoId), cancellationToken); } catch { /* ignore */ }
+        }
+        if (idProof is not null && !string.IsNullOrEmpty(oldProofId) && oldProofId != newProofId)
+        {
+            try { await _documents.DeleteAsync(new ObjectId(oldProofId), cancellationToken); } catch { /* ignore */ }
+        }
+
+        return new HrmsResult<TeacherProfileResponse>(ToResponse(existingProfile, updatedAccount), StatusCodes.Status200OK);
+    }
+
+    private static bool ValidateTextInputs(
+        string name,
+        string fatherName,
+        string motherName,
+        string gender,
+        string email,
+        string address,
+        string idProofType,
+        string idProofNumber,
+        out string error,
+        out string normalizedGender,
+        out string normalizedProofType)
+    {
+        var allowedProofTypes = new[] { "Aadhar Card", "PAN Card", "Voter ID", "Driving Licence" };
+        var allowedGenders = new[] { "Male", "Female", "Other" };
+        normalizedGender = allowedGenders.FirstOrDefault(g => g.Equals(gender?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
+        normalizedProofType = allowedProofTypes.FirstOrDefault(t => t.Equals(idProofType?.Trim(), StringComparison.OrdinalIgnoreCase)) ?? string.Empty;
+
+        if (new[] { name, fatherName, motherName, gender, email, address, idProofType, idProofNumber }.Any(string.IsNullOrWhiteSpace) ||
+            name.Length > 120 || fatherName.Length > 120 || motherName.Length > 120 ||
+            email.Length > 254 || address.Length > 1000 || idProofNumber.Trim().Length > 60 ||
+            string.IsNullOrEmpty(normalizedGender) ||
+            string.IsNullOrEmpty(normalizedProofType) ||
+            !email.Contains('@', StringComparison.Ordinal))
+        {
+            error = "Fill all fields (Name, Father Name, Mother Name, Gender, Address, Email, ID Proof type & number).";
+            return false;
+        }
+        error = string.Empty;
+        return true;
+    }
+
     private static bool ValidateProfileInputs(
         string name,
         string fatherName,
@@ -386,14 +545,7 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
         IFormFile idProof,
         out string error)
     {
-        var allowedProofTypes = new[] { "Aadhar Card", "PAN Card", "Voter ID", "Driving Licence" };
-        var allowedGenders = new[] { "Male", "Female", "Other" };
-        if (new[] { name, fatherName, motherName, gender, email, address, idProofType, idProofNumber }.Any(string.IsNullOrWhiteSpace) ||
-            name.Length > 120 || fatherName.Length > 120 || motherName.Length > 120 ||
-            email.Length > 254 || address.Length > 1000 || idProofNumber.Trim().Length > 60 ||
-            !allowedGenders.Contains(gender.Trim(), StringComparer.OrdinalIgnoreCase) ||
-            !allowedProofTypes.Contains(idProofType.Trim(), StringComparer.OrdinalIgnoreCase) ||
-            !email.Contains('@', StringComparison.Ordinal) ||
+        if (!ValidateTextInputs(name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, out error, out _, out _) ||
             !IsAllowedFile(photo, true) ||
             !IsAllowedFile(idProof, false))
         {
@@ -1224,6 +1376,9 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
             string.IsNullOrWhiteSpace(geofence.BranchCode) ? "school" : geofence.BranchCode);
 
     private static TeacherProfileResponse ToResponse(TeacherProfile profile) =>
+        ToResponse(profile, (AuthAccount?)null);
+
+    private static TeacherProfileResponse ToResponse(TeacherProfile profile, AuthAccount? acc) =>
         new(
             profile.AccountId,
             profile.Name,
@@ -1240,8 +1395,34 @@ public sealed class HrmsService(IMongoDatabase database, IAccountService account
             new DateTimeOffset(profile.SubmittedAtUtc, TimeSpan.Zero),
             profile.ReviewNote,
             profile.BranchCode,
-            profile.Username,
-            profile.Role);
+            acc?.Username ?? profile.Username,
+            acc?.Role ?? profile.Role,
+            acc?.Grade,
+            acc?.Section,
+            acc?.IsDeactivated ?? false);
+
+    private static TeacherProfileResponse ToResponse(TeacherProfile profile, AccountResponse acc) =>
+        new(
+            profile.AccountId,
+            profile.Name,
+            profile.FatherName,
+            profile.MotherName,
+            profile.Gender,
+            profile.Email,
+            profile.Address,
+            profile.IdProofType,
+            profile.IdProofNumber,
+            profile.Status,
+            profile.PhotoFileId,
+            profile.IdProofFileId,
+            new DateTimeOffset(profile.SubmittedAtUtc, TimeSpan.Zero),
+            profile.ReviewNote,
+            profile.BranchCode,
+            acc.Username,
+            acc.Role,
+            acc.Grade,
+            acc.Section,
+            acc.IsDeactivated);
 
     private static AttendanceResponse ToResponse(TeacherAttendance record) =>
         new(record.Id!, record.AccountId, record.TeacherName, record.Date,

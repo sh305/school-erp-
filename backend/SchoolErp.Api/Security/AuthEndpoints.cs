@@ -31,6 +31,12 @@ public static class AuthEndpoints
             }
 
             var attempt = await accounts.AttemptLoginAsync(request, cancellationToken);
+            if (attempt.Deactivated)
+            {
+                return Results.Json(
+                    new { message = "Your account has been deactivated. Please contact to administrator." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
             if (attempt.PendingApproval)
             {
                 return Results.Json(
@@ -116,7 +122,7 @@ public static class AuthEndpoints
             var list = await accounts.ListAsync(cancellationToken);
             if (activeOnly == true)
             {
-                list = list.Where(a => a.IsActive).ToArray();
+                list = list.Where(a => a.IsActive && !a.IsDeactivated).ToArray();
             }
             return Results.Ok(list);
         })
@@ -174,6 +180,63 @@ public static class AuthEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .RequireAuthorization("SchoolAdministrators");
+
+        endpoints.MapPatch("/api/auth/accounts/{accountId}/deactivate", async Task<IResult> (
+            string accountId,
+            SetDeactivatedRequest request,
+            ClaimsPrincipal user,
+            IMongoDatabase database,
+            IAccountService accounts,
+            CancellationToken cancellationToken) =>
+        {
+            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canEdit", cancellationToken);
+            if (!allowed)
+            {
+                return Results.Forbid();
+            }
+
+            var currentUserId = user.FindFirstValue(ClaimTypes.NameIdentifier);
+            if (request.IsDeactivated && string.Equals(accountId, currentUserId, StringComparison.Ordinal))
+            {
+                return Results.BadRequest(new { message = "You cannot deactivate your own active session account." });
+            }
+
+            var (updated, error, statusCode) = await accounts.SetDeactivatedAsync(accountId, request.IsDeactivated, cancellationToken);
+            return updated is null
+                ? Results.Json(new { message = error }, statusCode: statusCode)
+                : Results.Ok(updated);
+        })
+            .WithName("SetSchoolAccountDeactivated")
+            .WithSummary("Block or unblock sign-in for a user account.")
+            .Produces<AccountResponse>()
+            .Produces(StatusCodes.Status403Forbidden);
+
+        endpoints.MapGet("/api/auth/accounts/{accountId}/password", async Task<IResult> (
+            string accountId,
+            ClaimsPrincipal user,
+            IMongoDatabase database,
+            IAccountService accounts,
+            CancellationToken cancellationToken) =>
+        {
+            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canView", cancellationToken) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canView", cancellationToken);
+            if (!allowed)
+            {
+                return Results.Forbid();
+            }
+
+            var viewer = user.Identity?.Name ?? "Administrator";
+            var (reveal, error, statusCode) = await accounts.RevealPasswordAsync(accountId, viewer, cancellationToken);
+            return reveal is null
+                ? Results.Json(new { message = error }, statusCode: statusCode)
+                : Results.Ok(reveal);
+        })
+            .WithName("RevealSchoolAccountPassword")
+            .WithSummary("Decrypt and return a user's stored password for administrator support, recording an audit log.")
+            .Produces<RevealPasswordResponse>()
+            .Produces(StatusCodes.Status403Forbidden);
 
         return endpoints;
     }

@@ -4,7 +4,8 @@ using MongoDB.Driver;
 
 public sealed record LoginAttemptResult(
     LoginResponse? Session,
-    bool PendingApproval = false);
+    bool PendingApproval = false,
+    bool Deactivated = false);
 
 public interface IAccountService
 {
@@ -17,15 +18,33 @@ public interface IAccountService
         CreateAccountRequest request,
         CancellationToken cancellationToken,
         bool isActive = true);
+    Task<(AccountResponse? Account, string? Error, int StatusCode)> UpdateAsync(
+        string accountId,
+        string username,
+        string displayName,
+        string role,
+        string? password,
+        string? grade,
+        string? section,
+        CancellationToken cancellationToken);
+    Task<(AccountResponse? Account, string? Error, int StatusCode)> SetDeactivatedAsync(
+        string accountId,
+        bool isDeactivated,
+        CancellationToken cancellationToken);
+    Task<(RevealPasswordResponse? Reveal, string? Error, int StatusCode)> RevealPasswordAsync(
+        string accountId,
+        string viewerUsername,
+        CancellationToken cancellationToken);
     Task EnsureBootstrapAdminAsync(string username, string password, CancellationToken cancellationToken);
 }
 
-public sealed class AccountService(IMongoDatabase database) : IAccountService
+public sealed class AccountService(IMongoDatabase database, IConfiguration configuration) : IAccountService
 {
     private const int PasswordIterations = 210_000;
     private static readonly TimeSpan SessionLifetime = TimeSpan.FromHours(12);
     private readonly IMongoCollection<AuthAccount> _accounts = database.GetCollection<AuthAccount>("accounts");
     private readonly IMongoCollection<AuthSession> _sessions = database.GetCollection<AuthSession>("authSessions");
+    private readonly IMongoCollection<ErpRecord> _erpRecords = database.GetCollection<ErpRecord>("erpRecords");
 
     public async Task<LoginResponse?> LoginAsync(LoginRequest request, CancellationToken cancellationToken) =>
         (await AttemptLoginAsync(request, cancellationToken)).Session;
@@ -38,6 +57,11 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
         if (account is null || !VerifyPassword(request.Password, account.PasswordHash))
         {
             return new LoginAttemptResult(null);
+        }
+
+        if (account.IsDeactivated)
+        {
+            return new LoginAttemptResult(null, Deactivated: true);
         }
 
         if (!account.IsActive)
@@ -81,7 +105,7 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
 
         var account = await _accounts.Find(item => item.Id == session.AccountId)
             .FirstOrDefaultAsync(cancellationToken);
-        return account is { IsActive: true } ? ToResponse(account) : null;
+        return account is { IsActive: true, IsDeactivated: false } ? ToResponse(account) : null;
     }
 
     public async Task<IReadOnlyList<AccountResponse>> ListAsync(CancellationToken cancellationToken)
@@ -119,6 +143,7 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
             DisplayName = request.DisplayName.Trim(),
             Role = request.Role,
             PasswordHash = HashPassword(request.Password),
+            EncryptedPassword = EncryptPassword(request.Password),
             Grade = NormalizeOptional(request.Grade),
             Section = NormalizeOptional(request.Section),
             BranchCode = NormalizeBranch(request.BranchCode),
@@ -133,6 +158,134 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
             return (null, true);
         }
         return (ToResponse(account), false);
+    }
+
+    public async Task<(AccountResponse? Account, string? Error, int StatusCode)> UpdateAsync(
+        string accountId,
+        string username,
+        string displayName,
+        string role,
+        string? password,
+        string? grade,
+        string? section,
+        CancellationToken cancellationToken)
+    {
+        var existing = await _accounts.Find(item => item.Id == accountId).FirstOrDefaultAsync(cancellationToken);
+        if (existing is null)
+        {
+            return (null, "User account not found.", StatusCodes.Status404NotFound);
+        }
+
+        var normalizedUsername = NormalizeUsername(username);
+        var conflict = await _accounts.Find(item => item.NormalizedUsername == normalizedUsername && item.Id != accountId)
+            .AnyAsync(cancellationToken);
+        if (conflict)
+        {
+            return (null, "That username is already in use.", StatusCodes.Status409Conflict);
+        }
+
+        var updates = new List<UpdateDefinition<AuthAccount>>
+        {
+            Builders<AuthAccount>.Update.Set(item => item.Username, username.Trim()),
+            Builders<AuthAccount>.Update.Set(item => item.NormalizedUsername, normalizedUsername),
+            Builders<AuthAccount>.Update.Set(item => item.DisplayName, displayName.Trim()),
+            Builders<AuthAccount>.Update.Set(item => item.Role, role),
+            Builders<AuthAccount>.Update.Set(item => item.Grade, NormalizeOptional(grade)),
+            Builders<AuthAccount>.Update.Set(item => item.Section, NormalizeOptional(section)),
+        };
+
+        if (!string.IsNullOrEmpty(password))
+        {
+            if (!IsValidPassword(password))
+            {
+                return (null, "Password must be at least 12 characters and contain both letters and numbers.", StatusCodes.Status400BadRequest);
+            }
+            updates.Add(Builders<AuthAccount>.Update.Set(item => item.PasswordHash, HashPassword(password)));
+            updates.Add(Builders<AuthAccount>.Update.Set(item => item.EncryptedPassword, EncryptPassword(password)));
+        }
+
+        var updated = await _accounts.FindOneAndUpdateAsync(
+            item => item.Id == accountId,
+            Builders<AuthAccount>.Update.Combine(updates),
+            new FindOneAndUpdateOptions<AuthAccount> { ReturnDocument = ReturnDocument.After },
+            cancellationToken);
+
+        return updated is null
+            ? (null, "User account not found.", StatusCodes.Status404NotFound)
+            : (ToResponse(updated), null, StatusCodes.Status200OK);
+    }
+
+    public async Task<(AccountResponse? Account, string? Error, int StatusCode)> SetDeactivatedAsync(
+        string accountId,
+        bool isDeactivated,
+        CancellationToken cancellationToken)
+    {
+        var existing = await _accounts.Find(item => item.Id == accountId).FirstOrDefaultAsync(cancellationToken);
+        if (existing is null)
+        {
+            return (null, "User account not found.", StatusCodes.Status404NotFound);
+        }
+        if (string.Equals(existing.Role, "SuperAdmin", StringComparison.Ordinal))
+        {
+            return (null, "Built-in SuperAdmin account cannot be deactivated.", StatusCodes.Status400BadRequest);
+        }
+
+        var updated = await _accounts.FindOneAndUpdateAsync(
+            item => item.Id == accountId,
+            Builders<AuthAccount>.Update.Set(item => item.IsDeactivated, isDeactivated),
+            new FindOneAndUpdateOptions<AuthAccount> { ReturnDocument = ReturnDocument.After },
+            cancellationToken);
+
+        if (isDeactivated)
+        {
+            await _sessions.DeleteManyAsync(item => item.AccountId == accountId, cancellationToken);
+        }
+
+        return updated is null
+            ? (null, "User account not found.", StatusCodes.Status404NotFound)
+            : (ToResponse(updated), null, StatusCodes.Status200OK);
+    }
+
+    public async Task<(RevealPasswordResponse? Reveal, string? Error, int StatusCode)> RevealPasswordAsync(
+        string accountId,
+        string viewerUsername,
+        CancellationToken cancellationToken)
+    {
+        var account = await _accounts.Find(item => item.Id == accountId).FirstOrDefaultAsync(cancellationToken);
+        if (account is null)
+        {
+            return (null, "User account not found.", StatusCodes.Status404NotFound);
+        }
+
+        var password = DecryptPassword(account.EncryptedPassword);
+        if (string.IsNullOrEmpty(password))
+        {
+            return (null, "Password reveal is not available for this account yet. Edit the user and save a new password.", StatusCodes.Status404NotFound);
+        }
+
+        var now = DateTime.UtcNow;
+        await _erpRecords.InsertOneAsync(
+            new ErpRecord
+            {
+                ModuleId = "security-audit-logs",
+                BranchCode = account.BranchCode ?? string.Empty,
+                Title = $"Password viewed for @{account.Username}",
+                Status = "Recorded",
+                Fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["timestamp"] = now.ToString("yyyy-MM-dd HH:mm:ss 'UTC'"),
+                    ["userName"] = viewerUsername,
+                    ["eventType"] = "Password View",
+                    ["branchIp"] = account.BranchCode ?? "ALL",
+                    ["status"] = "Recorded",
+                    ["details"] = $"Administrator viewed password of @{account.Username}."
+                },
+                CreatedAtUtc = now,
+                UpdatedAtUtc = now
+            },
+            cancellationToken: cancellationToken);
+
+        return (new RevealPasswordResponse(account.Username, password), null, StatusCodes.Status200OK);
     }
 
     public async Task EnsureBootstrapAdminAsync(
@@ -176,7 +329,49 @@ public sealed class AccountService(IMongoDatabase database) : IAccountService
     }
 
     private static AccountResponse ToResponse(AuthAccount account) =>
-        new(account.Id!, account.Username, account.DisplayName, account.Role, account.Grade, account.Section, account.BranchCode, account.IsActive);
+        new(account.Id!, account.Username, account.DisplayName, account.Role, account.Grade, account.Section, account.BranchCode, account.IsActive, account.IsDeactivated);
+
+    private byte[] DeriveVaultKey()
+    {
+        var secret = configuration["SchoolErp:PasswordVaultKey"]
+                     ?? configuration["BootstrapAdmin:Password"]
+                     ?? configuration["Mongo:ConnectionString"]
+                     ?? "school-erp-default-vault-seed";
+        return SHA256.HashData(Encoding.UTF8.GetBytes($"SchoolErpVault::{secret}"));
+    }
+
+    private string EncryptPassword(string password)
+    {
+        var key = DeriveVaultKey();
+        var nonce = RandomNumberGenerator.GetBytes(12);
+        var plaintext = Encoding.UTF8.GetBytes(password);
+        var ciphertext = new byte[plaintext.Length];
+        var tag = new byte[16];
+        using var aes = new AesGcm(key, 16);
+        aes.Encrypt(nonce, plaintext, ciphertext, tag);
+        return $"aesgcm${Convert.ToBase64String(nonce)}${Convert.ToBase64String(tag)}${Convert.ToBase64String(ciphertext)}";
+    }
+
+    private string? DecryptPassword(string? encoded)
+    {
+        if (string.IsNullOrWhiteSpace(encoded)) return null;
+        var parts = encoded.Split('$');
+        if (parts.Length != 4 || parts[0] != "aesgcm") return null;
+        try
+        {
+            var nonce = Convert.FromBase64String(parts[1]);
+            var tag = Convert.FromBase64String(parts[2]);
+            var ciphertext = Convert.FromBase64String(parts[3]);
+            var plaintext = new byte[ciphertext.Length];
+            using var aes = new AesGcm(DeriveVaultKey(), 16);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext);
+            return Encoding.UTF8.GetString(plaintext);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static string HashPassword(string password)
     {

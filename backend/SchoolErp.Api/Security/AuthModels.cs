@@ -26,9 +26,14 @@ public sealed record AccountResponse(
     string? Grade,
     string? Section,
     string? BranchCode = null,
-    bool IsActive = true);
+    bool IsActive = true,
+    bool IsDeactivated = false);
 
-/// <summary>Account fields stored in MongoDB; the password is stored only as a salted hash.</summary>
+public sealed record SetDeactivatedRequest(bool IsDeactivated);
+
+public sealed record RevealPasswordResponse(string Username, string Password);
+
+/// <summary>Account fields stored in MongoDB; authentication uses a salted PBKDF2 hash.</summary>
 public sealed class AuthAccount
 {
     [BsonId]
@@ -40,10 +45,12 @@ public sealed class AuthAccount
     public required string DisplayName { get; set; }
     public required string Role { get; set; }
     public required string PasswordHash { get; set; }
+    public string? EncryptedPassword { get; set; }
     public string? Grade { get; set; }
     public string? Section { get; set; }
     public string? BranchCode { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool IsDeactivated { get; set; } = false;
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 }
 

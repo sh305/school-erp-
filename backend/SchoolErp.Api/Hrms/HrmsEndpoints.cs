@@ -194,6 +194,51 @@ public static class HrmsEndpoints
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        endpoints.MapPut("/api/hrms/profiles/staff/{accountId}", async Task<IResult> (
+            string accountId,
+            ClaimsPrincipal user,
+            MongoDB.Driver.IMongoDatabase database,
+            [FromForm] string username,
+            [FromForm] string? password,
+            [FromForm] string role,
+            [FromForm] string? grade,
+            [FromForm] string? section,
+            [FromForm] string name,
+            [FromForm] string fatherName,
+            [FromForm] string motherName,
+            [FromForm] string gender,
+            [FromForm] string email,
+            [FromForm] string address,
+            [FromForm] string idProofType,
+            [FromForm] string idProofNumber,
+            [FromForm] IFormFile? photo,
+            [FromForm] IFormFile? idProof,
+            IHrmsService hrms,
+            CancellationToken cancellationToken) =>
+        {
+            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canEdit", cancellationToken) ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canEdit", cancellationToken);
+            if (!allowed)
+            {
+                return Results.Forbid();
+            }
+
+            var result = await hrms.UpdateStaffProfileAsync(
+                accountId, username, password, role, grade, section, name, fatherName, motherName, gender, email, address, idProofType, idProofNumber, photo, idProof, cancellationToken);
+            return result.Value is null
+                ? Results.Problem(statusCode: result.StatusCode, title: result.Message ?? "Request rejected.")
+                : Results.Ok(result.Value);
+        })
+            .DisableAntiforgery()
+            .WithName("UpdateStaffProfile")
+            .WithSummary("Update a staff/user profile and login account details.")
+            .Produces<TeacherProfileResponse>()
+            .Produces(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         endpoints.MapGet("/api/hrms/profiles/pending", async (
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
@@ -228,12 +273,16 @@ public static class HrmsEndpoints
         endpoints.MapGet("/api/hrms/profile-files/{fileId}", async (
             string fileId,
             ClaimsPrincipal user,
+            MongoDB.Driver.IMongoDatabase database,
             IHrmsService hrms,
             HttpContext httpContext,
             CancellationToken cancellationToken) =>
         {
+            var canReadAll = IsAdministrator(user) ||
+                             await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canView", cancellationToken) ||
+                             await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canView", cancellationToken);
             var file = await hrms.GetProfileFileAsync(
-                fileId, AccountId(user), IsAdministrator(user), cancellationToken);
+                fileId, AccountId(user), canReadAll, cancellationToken);
             if (file is null)
             {
                 return Results.NotFound();
