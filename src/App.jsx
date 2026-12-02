@@ -2091,179 +2091,297 @@ function TeacherProfileFormFields({
   idProofFile,
   setIdProofFile,
   includeCredentials = false,
+  resetKey = 0,
 }) {
   const [showPassword, setShowPassword] = useState(false);
+  const [idProofPreviewUrl, setIdProofPreviewUrl] = useState("");
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState("");
+  const [previewModal, setPreviewModal] = useState(null);
+
+  const isIdProofPdf = Boolean(
+    idProofFile && (idProofFile.type === "application/pdf" || /\.pdf$/i.test(idProofFile.name)),
+  );
+
+  useEffect(() => {
+    if (!idProofFile) {
+      setIdProofPreviewUrl("");
+      return undefined;
+    }
+    const url = URL.createObjectURL(idProofFile);
+    setIdProofPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [idProofFile]);
+
+  useEffect(() => {
+    if (!photoFile) {
+      setPhotoPreviewUrl("");
+      return undefined;
+    }
+    const url = URL.createObjectURL(photoFile);
+    setPhotoPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [photoFile]);
+
+  useEffect(() => {
+    if (!previewModal) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") setPreviewModal(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewModal]);
 
   return (
-    <div className="erp-form-grid">
-      <label>
-        Name
-        <input
-          required
-          value={values.name}
-          onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))}
-          placeholder="Enter full name"
-        />
-      </label>
-      <label>
-        Father Name
-        <input
-          required
-          value={values.fatherName}
-          onChange={(event) => setValues((current) => ({ ...current, fatherName: event.target.value }))}
-          placeholder="Enter father's name"
-        />
-      </label>
-      <label>
-        Mother Name
-        <input
-          required
-          value={values.motherName}
-          onChange={(event) => setValues((current) => ({ ...current, motherName: event.target.value }))}
-          placeholder="Enter mother's name"
-        />
-      </label>
-      <label>
-        Gender
-        <Autocomplete
-          options={["Male", "Female", "Other"]}
-          value={values.gender || null}
-          onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
-          renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
-        />
-      </label>
-      <label>
-        Email ID
-        <input
-          required
-          type="email"
-          value={values.email}
-          onChange={(event) => setValues((current) => ({ ...current, email: event.target.value }))}
-          placeholder="name@school.edu.in"
-        />
-      </label>
-      {includeCredentials && (
-        <>
-          <label>
-            Username
-            <input
-              required
-              autoComplete="off"
-              value={values.username}
-              onChange={(event) => setValues((current) => ({ ...current, username: event.target.value }))}
-              placeholder="Login ID username"
-            />
-          </label>
-          <label>
-            Password
-            <span className="password-input-wrap">
-              <input
-                required
-                minLength={12}
-                autoComplete="new-password"
-                type={showPassword ? "text" : "password"}
-                value={values.password}
-                onChange={(event) => setValues((current) => ({ ...current, password: event.target.value }))}
-                placeholder="12+ chars with letters & numbers"
-              />
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() => setShowPassword((visible) => !visible)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                title={showPassword ? "Hide password" : "Show password"}
-              >
-                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-              </button>
-            </span>
-          </label>
-          <label>
-            Role
-            <Autocomplete
-              options={STAFF_ROLE_OPTIONS}
-              value={values.role || null}
-              onChange={(_, nextValue) => setValues((current) => ({ ...current, role: nextValue || "" }))}
-              renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select role" />}
-            />
-          </label>
-          {values.role === "Student" && (
-            <>
-              <label>
-                Grade / Class
-                <input
-                  required
-                  value={values.grade}
-                  onChange={(event) => setValues((current) => ({ ...current, grade: event.target.value }))}
-                  placeholder="e.g. Grade 8"
-                />
-              </label>
-              <label>
-                Section
-                <input
-                  required
-                  value={values.section}
-                  onChange={(event) => setValues((current) => ({ ...current, section: event.target.value }))}
-                  placeholder="e.g. A"
-                />
-              </label>
-            </>
-          )}
-        </>
-      )}
-      <label>
-        Select ID Proof
-        <Autocomplete
-          options={ID_PROOF_TYPES}
-          value={values.idProofType || null}
-          onChange={(_, nextValue) => setValues((current) => ({
-            ...current,
-            idProofType: nextValue || "",
-            idProofNumber: "",
-          }))}
-          renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select ID proof" />}
-        />
-      </label>
-      {values.idProofType && (
+    <>
+      <div className="erp-form-grid">
         <label>
-          Enter {values.idProofType} number
+          Name
           <input
             required
-            value={values.idProofNumber}
-            onChange={(event) => setValues((current) => ({ ...current, idProofNumber: event.target.value }))}
-            placeholder={`Enter ${values.idProofType} number`}
+            value={values.name}
+            onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))}
+            placeholder="Enter full name"
           />
         </label>
+        <label>
+          Father Name
+          <input
+            required
+            value={values.fatherName}
+            onChange={(event) => setValues((current) => ({ ...current, fatherName: event.target.value }))}
+            placeholder="Enter father's name"
+          />
+        </label>
+        <label>
+          Mother Name
+          <input
+            required
+            value={values.motherName}
+            onChange={(event) => setValues((current) => ({ ...current, motherName: event.target.value }))}
+            placeholder="Enter mother's name"
+          />
+        </label>
+        <label>
+          Gender
+          <Autocomplete
+            options={["Male", "Female", "Other"]}
+            value={values.gender || null}
+            onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
+            renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
+          />
+        </label>
+        <label>
+          Email ID
+          <input
+            required
+            type="email"
+            value={values.email}
+            onChange={(event) => setValues((current) => ({ ...current, email: event.target.value }))}
+            placeholder="name@school.edu.in"
+          />
+        </label>
+        {includeCredentials && (
+          <>
+            <label>
+              Username
+              <input
+                required
+                autoComplete="off"
+                value={values.username}
+                onChange={(event) => setValues((current) => ({ ...current, username: event.target.value }))}
+                placeholder="Login ID username"
+              />
+            </label>
+            <label>
+              Password
+              <span className="password-input-wrap">
+                <input
+                  required
+                  minLength={12}
+                  autoComplete="new-password"
+                  type={showPassword ? "text" : "password"}
+                  value={values.password}
+                  onChange={(event) => setValues((current) => ({ ...current, password: event.target.value }))}
+                  placeholder="12+ chars with letters & numbers"
+                />
+                <button
+                  type="button"
+                  className="password-toggle"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  title={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </span>
+            </label>
+            <label>
+              Role
+              <Autocomplete
+                options={STAFF_ROLE_OPTIONS}
+                value={values.role || null}
+                onChange={(_, nextValue) => setValues((current) => ({ ...current, role: nextValue || "" }))}
+                renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select role" />}
+              />
+            </label>
+            {values.role === "Student" && (
+              <>
+                <label>
+                  Grade / Class
+                  <input
+                    required
+                    value={values.grade}
+                    onChange={(event) => setValues((current) => ({ ...current, grade: event.target.value }))}
+                    placeholder="e.g. Grade 8"
+                  />
+                </label>
+                <label>
+                  Section
+                  <input
+                    required
+                    value={values.section}
+                    onChange={(event) => setValues((current) => ({ ...current, section: event.target.value }))}
+                    placeholder="e.g. A"
+                  />
+                </label>
+              </>
+            )}
+          </>
+        )}
+        <label>
+          Select ID Proof
+          <Autocomplete
+            options={ID_PROOF_TYPES}
+            value={values.idProofType || null}
+            onChange={(_, nextValue) => setValues((current) => ({
+              ...current,
+              idProofType: nextValue || "",
+              idProofNumber: "",
+            }))}
+            renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select ID proof" />}
+          />
+        </label>
+        {values.idProofType && (
+          <label>
+            Enter {values.idProofType} number
+            <input
+              required
+              value={values.idProofNumber}
+              onChange={(event) => setValues((current) => ({ ...current, idProofNumber: event.target.value }))}
+              placeholder={`Enter ${values.idProofType} number`}
+            />
+          </label>
+        )}
+        <label className="setup-field-wide">
+          Address
+          <textarea
+            required
+            value={values.address}
+            onChange={(event) => setValues((current) => ({ ...current, address: event.target.value }))}
+            placeholder="Enter full residential address"
+          />
+        </label>
+        <div className="upload-field-stack">
+          <label className="setup-file-field">
+            Upload ID Proof (Image or PDF)
+            <input
+              key={`id-proof-${resetKey}`}
+              type="file"
+              accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"
+              required
+              onChange={(event) => setIdProofFile(event.target.files?.[0] ?? null)}
+            />
+            <small>{idProofFile ? idProofFile.name : "Choose Aadhar / PAN / Voter ID / Driving Licence file"}</small>
+          </label>
+          {idProofPreviewUrl && (
+            <button
+              type="button"
+              className="upload-preview-thumb upload-preview-thumb-below"
+              title="Click to view the full photo"
+              aria-label={`Preview ${idProofFile?.name || "ID proof"} — Click to view the full photo`}
+              onClick={() => setPreviewModal({
+                url: idProofPreviewUrl,
+                title: idProofFile?.name || "Uploaded ID Proof",
+                isPdf: isIdProofPdf,
+              })}
+            >
+              {isIdProofPdf ? (
+                <div className="upload-preview-pdf">
+                  <iframe src={idProofPreviewUrl} title={idProofFile?.name || "ID Proof PDF"} tabIndex={-1} />
+                  <span>PDF Preview</span>
+                </div>
+              ) : (
+                <img src={idProofPreviewUrl} alt={idProofFile?.name || "Uploaded ID proof"} />
+              )}
+              <span className="upload-preview-hover">Click to view the full photo</span>
+            </button>
+          )}
+        </div>
+        <div className="upload-pic-row">
+          <label className="setup-file-field">
+            Upload Pic (Photo)
+            <input
+              key={`photo-${resetKey}`}
+              type="file"
+              accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+              required
+              onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)}
+            />
+            <small>{photoFile ? photoFile.name : "Choose JPEG or PNG photo"}</small>
+          </label>
+          {photoPreviewUrl && (
+            <button
+              type="button"
+              className="upload-preview-thumb upload-preview-thumb-side"
+              title="Click to view the full photo"
+              aria-label={`Preview ${photoFile?.name || "photo"} — Click to view the full photo`}
+              onClick={() => setPreviewModal({
+                url: photoPreviewUrl,
+                title: photoFile?.name || "Uploaded Photo",
+                isPdf: false,
+              })}
+            >
+              <img src={photoPreviewUrl} alt={photoFile?.name || "Uploaded photo"} />
+              <span className="upload-preview-hover">Click to view the full photo</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {previewModal && (
+        <div
+          className="modal-backdrop image-preview-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label={previewModal.title}
+          onClick={() => setPreviewModal(null)}
+        >
+          <div className="image-preview-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="image-preview-modal-head">
+              <div>
+                <p className="eyebrow">DOCUMENT / PHOTO PREVIEW</p>
+                <h3>{previewModal.title}</h3>
+              </div>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close preview"
+                onClick={() => setPreviewModal(null)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="image-preview-modal-body">
+              {previewModal.isPdf ? (
+                <iframe src={previewModal.url} title={previewModal.title} className="pdf-preview-full" />
+              ) : (
+                <img src={previewModal.url} alt={previewModal.title} className="image-preview-full" />
+              )}
+            </div>
+          </div>
+        </div>
       )}
-      <label className="setup-field-wide">
-        Address
-        <textarea
-          required
-          value={values.address}
-          onChange={(event) => setValues((current) => ({ ...current, address: event.target.value }))}
-          placeholder="Enter full residential address"
-        />
-      </label>
-      <label className="setup-file-field">
-        Upload ID Proof (Image or PDF)
-        <input
-          type="file"
-          accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"
-          required
-          onChange={(event) => setIdProofFile(event.target.files?.[0] ?? null)}
-        />
-        <small>{idProofFile ? idProofFile.name : "Choose Aadhar / PAN / Voter ID / Driving Licence file"}</small>
-      </label>
-      <label className="setup-file-field">
-        Upload Pic (Photo)
-        <input
-          type="file"
-          accept="image/jpeg,image/png,.jpg,.jpeg,.png"
-          required
-          onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)}
-        />
-        <small>{photoFile ? photoFile.name : "Choose JPEG or PNG photo"}</small>
-      </label>
-    </div>
+    </>
   );
 }
 
@@ -2288,7 +2406,11 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
   const [values, setValues] = useState(emptyForm);
   const [photoFile, setPhotoFile] = useState(null);
   const [idProofFile, setIdProofFile] = useState(null);
+  const [resetKey, setResetKey] = useState(0);
   const [formOpen, setFormOpen] = useState(true);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -2309,6 +2431,11 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
 
   useEffect(() => {
     setValues(emptyForm);
+    setPhotoFile(null);
+    setIdProofFile(null);
+    setResetKey((current) => current + 1);
+    setSearch("");
+    setPage(1);
     loadData();
   }, [activeBranch, mode]);
 
@@ -2341,6 +2468,8 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
       setValues(emptyForm);
       setPhotoFile(null);
       setIdProofFile(null);
+      setResetKey((current) => current + 1);
+      setPage(1);
       setNotice(`${created.name} (@${created.username}) created and sent to Principal for approval before login is enabled.`);
       await loadData();
       onContextChanged?.();
@@ -2350,6 +2479,28 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
       setSaving(false);
     }
   }
+
+  const filteredProfiles = profiles.filter((profile) => {
+    const query = search.trim().toLowerCase();
+    if (!query) return true;
+    return [
+      profile.name,
+      profile.fatherName,
+      profile.username,
+      profile.role,
+      profile.email,
+      profile.gender,
+      profile.idProofType,
+      profile.idProofNumber,
+      profile.status,
+    ].some((value) => (value || "").toLowerCase().includes(query));
+  });
+  const totalPages = Math.max(1, Math.ceil(filteredProfiles.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const startIndex = (currentPage - 1) * pageSize;
+  const pagedProfiles = filteredProfiles.slice(startIndex, startIndex + pageSize);
+  const startRow = filteredProfiles.length ? startIndex + 1 : 0;
+  const endRow = Math.min(startIndex + pagedProfiles.length, filteredProfiles.length);
 
   return (
     <>
@@ -2388,6 +2539,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
             idProofFile={idProofFile}
             setIdProofFile={setIdProofFile}
             includeCredentials
+            resetKey={resetKey}
           />
           <div className="record-form-actions">
             <button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button>
@@ -2400,14 +2552,33 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
 
       <div className="panel table-panel">
         <div className="table-toolbar">
-          <div className="table-tabs"><button className="table-tab-active">{isUserMode ? "Created users" : "Staff directory"} <span>{profiles.length}</span></button></div>
-          <div className="table-actions"><button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div>
+          <div className="table-tabs"><button className="table-tab-active">{isUserMode ? "Created users" : "Staff directory"} <span>{filteredProfiles.length}</span></button></div>
+          <div className="table-actions">
+            <label className="search-field">
+              <Search size={15} />
+              <input
+                placeholder={isUserMode ? "Search users..." : "Search staff & teachers..."}
+                value={search}
+                onChange={(event) => { setSearch(event.target.value); setPage(1); }}
+              />
+            </label>
+            <label className="table-page-size">
+              Rows
+              <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
+                <option value={5}>5</option>
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+            <button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button>
+          </div>
         </div>
         <div className="table-scroll">
           <table>
             <thead><tr><th>{isUserMode ? "USER" : "STAFF / TEACHER"}</th><th>LOGIN ID & ROLE</th><th>GENDER</th><th>EMAIL ID</th><th>ID PROOF</th><th>VERIFICATION</th></tr></thead>
             <tbody>
-              {profiles.map((profile) => (
+              {pagedProfiles.map((profile) => (
                 <tr key={profile.accountId}>
                   <td>
                     <div className="student-cell">
@@ -2434,10 +2605,18 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
                   </td>
                 </tr>
               ))}
-              {!loading && !profiles.length && <tr><td className="empty-row" colSpan="6">No staff or user profiles created yet.</td></tr>}
+              {!loading && !filteredProfiles.length && <tr><td className="empty-row" colSpan="6">{profiles.length ? "No records match your search." : "No staff or user profiles created yet."}</td></tr>}
               {loading && <tr><td className="empty-row" colSpan="6">Loading profiles…</td></tr>}
             </tbody>
           </table>
+        </div>
+        <div className="table-pagination">
+          <span>Showing <strong>{startRow}–{endRow}</strong> of <strong>{filteredProfiles.length}</strong> records</span>
+          <div className="pagination-controls">
+            <button type="button" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+            <span className="pagination-page-label">Page {currentPage} of {totalPages}</span>
+            <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</button>
+          </div>
         </div>
       </div>
     </>
