@@ -62,7 +62,7 @@ function hasMobileDefaultRoleAccess(role, menuId) {
 }
 
 function getMobileScreenPermissions(myPermissions, role, menuId) {
-  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) {
+  if (role === "SuperAdmin" || myPermissions?.isUnrestricted) {
     return { canView: true, canCreate: true, canEdit: true, canDelete: true, canExport: true, canApprove: true };
   }
   if (myPermissions?.hasCustomPermissions) {
@@ -109,7 +109,7 @@ function filterMobileEntries(entries = [], myPermissions, role) {
 }
 
 function canAccessMobileModule(id, myPermissions, role) {
-  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
+  if (role === "SuperAdmin" || myPermissions?.isUnrestricted) return true;
   const groups = filterMobileEntries(getMobileNavigation(id), myPermissions, role);
   return groups.some((group) => {
     const items = group.items || group.children;
@@ -627,6 +627,14 @@ function MenuCard({ item, onPress }) {
 
 function MenuPage({ module, page, account, myPermissions, onBack }) {
   const perms = getMobileScreenPermissions(myPermissions, account?.role, page.id);
+  if (!perms.canView) {
+    return (
+      <PageScroll>
+        <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {module.label}</Text></Pressable>
+        <NoticeCard title="Access restricted" body={`You do not have view permission for ${page.label}.`} />
+      </PageScroll>
+    );
+  }
   if (page.id.startsWith("hrms-")) {
     return <HrmsScreen page={page} perms={perms} onBack={onBack} />;
   }
@@ -643,10 +651,10 @@ function MenuPage({ module, page, account, myPermissions, onBack }) {
     return <StaffCreateScreen mode="user" perms={perms} onBack={onBack} />;
   }
   if (page.id === "auto-timetable-generation") {
-    return <TimetableScreen onBack={onBack} />;
+    return <TimetableScreen perms={perms} onBack={onBack} />;
   }
   if (page.id === "recorded-lessons") {
-    return <RecordedLessonsScreen page={page} onBack={onBack} />;
+    return <RecordedLessonsScreen page={page} perms={perms} onBack={onBack} />;
   }
   return <RecordManager module={page} parentModule={module} perms={perms} onBack={onBack} />;
 }
@@ -680,6 +688,10 @@ function RecordManager({ module, parentModule, perms, onBack }) {
   useEffect(() => { loadRecords(); }, [module.id]);
 
   function createRecord() {
+    if (perms && !perms.canCreate) {
+      setError("View only: you do not have permission to create records.");
+      return;
+    }
     setEditing(null);
     setValues(Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""])));
     setError("");
@@ -688,6 +700,10 @@ function RecordManager({ module, parentModule, perms, onBack }) {
   }
 
   function editRecord(record) {
+    if (perms && !perms.canEdit) {
+      setError("View only: you do not have permission to edit records.");
+      return;
+    }
     setEditing(record);
     setValues(Object.fromEntries(module.fields.map((field) => [field.name, record.fields?.[field.name] || ""])));
     setError("");
@@ -696,6 +712,10 @@ function RecordManager({ module, parentModule, perms, onBack }) {
   }
 
   async function saveRecord() {
+    if (editing ? (perms && !perms.canEdit) : (perms && !perms.canCreate)) {
+      setError("View only: you do not have permission to save records.");
+      return;
+    }
     const titleField = module.fields[0];
     const title = String(values[titleField.name] || "").trim();
     if (!title) {
@@ -725,6 +745,10 @@ function RecordManager({ module, parentModule, perms, onBack }) {
   }
 
   function deleteRecord(record) {
+    if (perms && !perms.canDelete) {
+      setError("View only: you do not have permission to delete records.");
+      return;
+    }
     const recordId = record.id || record.Id || record._id;
     Alert.alert("Delete record?", `Delete "${record.title}"? This cannot be undone.`, [
       { text: "Cancel", style: "cancel" },
@@ -772,12 +796,12 @@ function RecordManager({ module, parentModule, perms, onBack }) {
           ))}
           <View style={styles.buttonRow}>
             <SecondaryButton label="Cancel" onPress={() => setFormOpen(false)} />
-            <PrimaryButton label={saving ? "Saving…" : "Save record"} disabled={saving} onPress={saveRecord} />
+            <PrimaryButton label={saving ? "Saving…" : "Save record"} disabled={saving || (editing ? (perms && !perms.canEdit) : (perms && !perms.canCreate))} onPress={saveRecord} />
           </View>
         </View>
-      ) : (!perms || perms.canCreate) ? (
-        <PrimaryButton label="+  Add record" onPress={createRecord} />
-      ) : null}
+      ) : (
+        <PrimaryButton label="+  Add record" disabled={Boolean(perms && !perms.canCreate)} onPress={createRecord} />
+      )}
       <View style={styles.recordsHeader}>
         <Text style={styles.sectionTitle}>Saved records ({filtered.length})</Text>
         <Pressable onPress={loadRecords}><Text style={styles.textButtonLabel}>Refresh</Text></Pressable>
@@ -970,15 +994,19 @@ function RolePermissionsScreen({ onBack }) {
     setNotice("");
   }
 
-  function setViewOnly() {
+  function setMenusMode(targetMenus, mode) {
     setPermissions((current) => {
       const next = { ...current };
-      visibleMenus.forEach((menu) => {
-        next[menu.id] = Object.fromEntries(actions.map(([key]) => [key, key === "canView"]));
+      targetMenus.forEach((menu) => {
+        next[menu.id] = Object.fromEntries(actions.map(([key]) => [
+          key,
+          mode === "all" ? true : mode === "view" ? key === "canView" : false,
+        ]));
       });
       return next;
     });
-    setDirty((current) => new Set([...current, ...visibleMenus.map((menu) => menu.id)]));
+    setDirty((current) => new Set([...current, ...targetMenus.map((menu) => menu.id)]));
+    setNotice("");
   }
 
   async function savePermissions() {
@@ -1003,11 +1031,6 @@ function RolePermissionsScreen({ onBack }) {
           record.fields?.userId === selectedUser.id && record.fields?.permissionKey === permissionKey,
         );
         const recordId = existing?.id || existing?.Id || existing?._id;
-        if (!actions.some(([actionKey]) => permission[actionKey]) && recordId) {
-          await apiRequest(`/api/erp/role-menu-permissions/records/${recordId}`, { method: "DELETE" });
-          continue;
-        }
-        if (!actions.some(([actionKey]) => permission[actionKey])) continue;
         const fields = {
           userId: selectedUser.id,
           username: selectedUser.username,
@@ -1082,7 +1105,9 @@ function RolePermissionsScreen({ onBack }) {
         ))}
       </View>
       <View style={styles.buttonRow}>
-        <SecondaryButton label="Set module view-only" onPress={setViewOnly} />
+        <SecondaryButton label="Select module" onPress={() => setMenusMode(visibleMenus, "all")} />
+        <SecondaryButton label="View-only" onPress={() => setMenusMode(visibleMenus, "view")} />
+        <SecondaryButton label="Remove module" onPress={() => setMenusMode(visibleMenus, "none")} />
       </View>
       {loading ? <Text style={styles.bodyText}>Loading approved users and permissions…</Text> : visibleMenus.map((menu) => {
         const permission = permissions[menu.id] || {};
@@ -1126,12 +1151,10 @@ function RecordCard({ record, module, canEdit = true, canDelete = true, onEdit, 
           <Text style={styles.recordDetailStrong}>{field.label}: </Text>{record.fields[field.name]}
         </Text>
       ))}
-      {(canEdit || canDelete) ? (
-        <View style={styles.recordActions}>
-          {canEdit ? <Pressable onPress={() => onEdit(record)}><Text style={styles.textButtonLabel}>Edit</Text></Pressable> : null}
-          {canDelete ? <Pressable onPress={() => onDelete(record)}><Text style={styles.dangerLabel}>Delete</Text></Pressable> : null}
-        </View>
-      ) : null}
+      <View style={styles.recordActions}>
+        <Pressable disabled={!canEdit} style={!canEdit ? { opacity: 0.4 } : null} onPress={() => canEdit && onEdit(record)}><Text style={styles.textButtonLabel}>Edit</Text></Pressable>
+        <Pressable disabled={!canDelete} style={!canDelete ? { opacity: 0.4 } : null} onPress={() => canDelete && onDelete(record)}><Text style={styles.dangerLabel}>Delete</Text></Pressable>
+      </View>
     </View>
   );
 }
@@ -1197,7 +1220,7 @@ function AuditScreen({ moduleId, onBack }) {
   );
 }
 
-function TimetableScreen({ onBack }) {
+function TimetableScreen({ perms, onBack }) {
   const [academicYear, setAcademicYear] = useState("2025-26");
   const [periodsPerDay, setPeriodsPerDay] = useState("5");
   const [periodLengthMinutes, setPeriodLengthMinutes] = useState("45");
@@ -1270,7 +1293,7 @@ function TimetableScreen({ onBack }) {
         })}
       </View>
       {!!error && <ErrorCard error={error} onRetry={loadTimetable} />}
-      <PrimaryButton label={loading ? "Working…" : "Generate timetable"} disabled={loading} onPress={generate} />
+      <PrimaryButton label={loading ? "Working…" : "Generate timetable"} disabled={loading || Boolean(perms && !perms.canCreate && !perms.canEdit)} onPress={() => (!perms || perms.canCreate || perms.canEdit) && generate()} />
       <Text style={styles.sectionTitle}>Generated schedule</Text>
       {loading && !timetable ? <Text style={styles.bodyText}>Loading timetable…</Text> : timetable ? (
         <View style={styles.panel}><Text style={styles.recordDetail}>Academic year: {timetable.academicYear || academicYear}</Text><Text selectable style={styles.jsonText}>{JSON.stringify(timetable, null, 2)}</Text></View>
@@ -1279,7 +1302,7 @@ function TimetableScreen({ onBack }) {
   );
 }
 
-function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
+function RecordedLessonsScreen({ page, perms, onBack, mode = "admin", account }) {
   const cameraRef = useRef(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
@@ -1303,7 +1326,7 @@ function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
     teacher: account?.displayName || "",
     description: "",
   });
-  const canUpload = mode !== "student";
+  const canUpload = mode !== "student" && (!perms || perms.canCreate);
   const visibleLessons = lessons.filter((lesson) => {
     if (mode !== "student") return true;
     const uploaded = (lesson.uploadedAtUtc || "").slice(0, 10);
@@ -1463,7 +1486,7 @@ function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
           <FieldInput style={styles.fieldRowItem} label="From (YYYY-MM-DD)" value={fromDate} onChangeText={setFromDate} />
           <FieldInput style={styles.fieldRowItem} label="To (YYYY-MM-DD)" value={toDate} onChangeText={setToDate} />
         </View>
-      ) : <PrimaryButton label={formOpen ? "Close upload form" : "Record or upload video"} onPress={() => { setFormOpen(!formOpen); setCameraOpen(false); }} />}
+      ) : <PrimaryButton label={formOpen ? "Close upload form" : "Record or upload video"} disabled={!canUpload} onPress={() => { if (!canUpload) return; setFormOpen(!formOpen); setCameraOpen(false); }} />}
       {formOpen && canUpload && (
         <View style={styles.panel}>
           {cameraOpen ? (
@@ -1501,7 +1524,7 @@ function RecordedLessonsScreen({ page, onBack, mode = "admin", account }) {
         </View>
       )}
       <Text style={styles.sectionTitle}>Recordings</Text>
-      {loading ? <Text style={styles.bodyText}>Loading lessons…</Text> : visibleLessons.length === 0 ? <EmptyCard message="No videos found for these dates." /> : visibleLessons.map((lesson) => <LessonCard key={lesson.id} lesson={lesson} canDelete={mode === "admin"} canDownload={mode === "student"} onDelete={deleteLesson} onDownload={downloadLesson} />)}
+      {loading ? <Text style={styles.bodyText}>Loading lessons…</Text> : visibleLessons.length === 0 ? <EmptyCard message="No videos found for these dates." /> : visibleLessons.map((lesson) => <LessonCard key={lesson.id} lesson={lesson} canDelete={mode === "admin" && (!perms || perms.canDelete)} canDownload={mode === "student"} onDelete={deleteLesson} onDownload={downloadLesson} />)}
     </PageScroll>
   );
 }

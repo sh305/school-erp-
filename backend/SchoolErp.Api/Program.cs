@@ -471,7 +471,7 @@ app.MapPost("/api/setup/files", async (
     IMongoDatabase database,
     CancellationToken cancellationToken) =>
 {
-    var allowed = IsSchoolAdministrator(user) ||
+    var allowed = user.IsInRole("SuperAdmin") ||
                   await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "setup-organization-profile", "canCreate", cancellationToken) ||
                   await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "setup-organization-profile", "canEdit", cancellationToken);
     if (!allowed)
@@ -557,7 +557,12 @@ app.MapGet("/api/students", async (string? search, ClaimsPrincipal user, IMongoD
 
 app.MapGet("/api/lms/timetables", async (string academicYear, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
 {
-    if (!IsSchoolAdministrator(user) && !user.IsInRole("Teacher") && !user.IsInRole("Student"))
+    var allowed = user.IsInRole("SuperAdmin") ||
+                  user.IsInRole("Teacher") ||
+                  user.IsInRole("Student") ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "auto-timetable-generation", "canView", cancellationToken) ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "timetable", "canView", cancellationToken);
+    if (!allowed)
     {
         return Results.Forbid();
     }
@@ -578,7 +583,10 @@ app.MapPost("/api/lms/timetables/generate", async (
     IMongoDatabase database,
     CancellationToken cancellationToken) =>
 {
-    if (!IsSchoolAdministrator(user))
+    var allowed = user.IsInRole("SuperAdmin") ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "auto-timetable-generation", "canCreate", cancellationToken) ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "auto-timetable-generation", "canEdit", cancellationToken);
+    if (!allowed)
     {
         return Results.Forbid();
     }
@@ -612,7 +620,11 @@ app.MapPost("/api/lms/timetables/generate", async (
 
 app.MapGet("/api/lms/recorded-lessons", async (HttpContext httpContext, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
 {
-    if (!IsSchoolAdministrator(user) && !user.IsInRole("Teacher") && !user.IsInRole("Student"))
+    var allowed = user.IsInRole("SuperAdmin") ||
+                  user.IsInRole("Teacher") ||
+                  user.IsInRole("Student") ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "recorded-lessons", "canView", cancellationToken);
+    if (!allowed)
     {
         return Results.Forbid();
     }
@@ -668,7 +680,10 @@ app.MapPost("/api/lms/recorded-lessons", async (
     IMongoDatabase database,
     CancellationToken cancellationToken) =>
 {
-    if (!IsSchoolAdministrator(user) && !user.IsInRole("Teacher"))
+    var allowed = user.IsInRole("SuperAdmin") ||
+                  user.IsInRole("Teacher") ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "recorded-lessons", "canCreate", cancellationToken);
+    if (!allowed)
     {
         return Results.Forbid();
     }
@@ -734,7 +749,11 @@ app.MapPost("/api/lms/recorded-lessons", async (
 
 app.MapGet("/api/lms/recorded-lessons/{id}/video", async (string id, ClaimsPrincipal user, IMongoDatabase database, HttpContext httpContext, CancellationToken cancellationToken) =>
 {
-    if (!IsSchoolAdministrator(user) && !user.IsInRole("Teacher") && !user.IsInRole("Student"))
+    var allowed = user.IsInRole("SuperAdmin") ||
+                  user.IsInRole("Teacher") ||
+                  user.IsInRole("Student") ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "recorded-lessons", "canView", cancellationToken);
+    if (!allowed)
     {
         return Results.Forbid();
     }
@@ -772,7 +791,10 @@ app.MapGet("/api/lms/recorded-lessons/{id}/video", async (string id, ClaimsPrinc
 
 app.MapDelete("/api/lms/recorded-lessons/{id}", async (string id, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
 {
-    if (!IsSchoolAdministrator(user) && !user.IsInRole("Teacher"))
+    var allowed = user.IsInRole("SuperAdmin") ||
+                  user.IsInRole("Teacher") ||
+                  await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "recorded-lessons", "canDelete", cancellationToken);
+    if (!allowed)
     {
         return Results.Forbid();
     }

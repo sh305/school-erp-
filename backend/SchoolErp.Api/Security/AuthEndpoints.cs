@@ -88,8 +88,7 @@ public static class AuthEndpoints
         {
             var userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
             var role = user.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
-            var isUnrestricted = string.Equals(role, "SuperAdmin", StringComparison.Ordinal) ||
-                                 string.Equals(role, "Principal", StringComparison.Ordinal);
+            var isUnrestricted = string.Equals(role, "SuperAdmin", StringComparison.Ordinal);
 
             var records = await database.GetCollection<ErpRecord>("erpRecords")
                 .Find(r => r.ModuleId == "role-menu-permissions")

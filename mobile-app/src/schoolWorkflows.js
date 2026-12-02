@@ -675,19 +675,29 @@ export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
                 ) : null}
               </View>
               <View style={styles.actionChipRow}>
-                {(!perms || perms.canEdit) ? (
-                  <Pressable style={styles.actionChip} onPress={() => startEdit(p)}>
-                    <Text style={styles.actionChipText}>✎ Edit</Text>
-                  </Pressable>
-                ) : null}
-                {isUserMode && (!perms || perms.canEdit) ? (
-                  <Pressable style={p.isDeactivated ? styles.actionChip : styles.actionChipDanger} onPress={() => toggleDeactivate(p)}>
+                <Pressable
+                  disabled={Boolean(perms && !perms.canEdit)}
+                  style={[styles.actionChip, perms && !perms.canEdit && { opacity: 0.4 }]}
+                  onPress={() => (!perms || perms.canEdit) && startEdit(p)}
+                >
+                  <Text style={styles.actionChipText}>✎ Edit</Text>
+                </Pressable>
+                {isUserMode ? (
+                  <Pressable
+                    disabled={Boolean(perms && !perms.canEdit)}
+                    style={[p.isDeactivated ? styles.actionChip : styles.actionChipDanger, perms && !perms.canEdit && { opacity: 0.4 }]}
+                    onPress={() => (!perms || perms.canEdit) && toggleDeactivate(p)}
+                  >
                     <Text style={p.isDeactivated ? styles.actionChipText : styles.actionChipDangerText}>
                       {p.isDeactivated ? "✓ Activate" : "⊘ Deactivate"}
                     </Text>
                   </Pressable>
                 ) : null}
-                <Pressable style={styles.actionChip} onPress={() => revealPassword(p)}>
+                <Pressable
+                  disabled={Boolean(perms && !perms.canEdit)}
+                  style={[styles.actionChip, perms && !perms.canEdit && { opacity: 0.4 }]}
+                  onPress={() => (!perms || perms.canEdit) && revealPassword(p)}
+                >
                   <Text style={styles.actionChipText}>👁 Show password</Text>
                 </Pressable>
               </View>
@@ -1411,7 +1421,7 @@ function LatePolicyScreen({ onBack }) {
   );
 }
 
-function ProfileApprovalsScreen({ onBack }) {
+function ProfileApprovalsScreen({ perms, onBack }) {
   const [profiles, setProfiles] = useState([]);
   const [notes, setNotes] = useState({});
   const [search, setSearch] = useState("");
@@ -1437,6 +1447,10 @@ function ProfileApprovalsScreen({ onBack }) {
   useEffect(() => { loadProfiles(); }, []);
 
   async function review(profile, decision) {
+    if (perms && !perms.canApprove) {
+      setError("View only: approve permission required.");
+      return;
+    }
     setError("");
     try {
       await apiRequest(`/api/hrms/profiles/${profile.accountId}/review`, {
@@ -1491,8 +1505,8 @@ function ProfileApprovalsScreen({ onBack }) {
           {profile.idProofFileId ? <SecondaryButton label="Open / share ID proof file" onPress={() => openOrShareDocument(profile.idProofFileId, setError)} /> : null}
           <InputField label="Optional review note" value={notes[profile.accountId] || ""} onChangeText={(text) => setNotes((c) => ({ ...c, [profile.accountId]: text }))} />
           <View style={styles.buttonRow}>
-            <PrimaryButton label="Verify & Approve" onPress={() => review(profile, "Approved")} />
-            <SecondaryButton label="Reject" onPress={() => review(profile, "Rejected")} />
+            <PrimaryButton label="Verify & Approve" disabled={Boolean(perms && !perms.canApprove)} onPress={() => review(profile, "Approved")} />
+            <SecondaryButton label="Reject" disabled={Boolean(perms && !perms.canApprove)} onPress={() => review(profile, "Rejected")} />
           </View>
         </View>
       ))}

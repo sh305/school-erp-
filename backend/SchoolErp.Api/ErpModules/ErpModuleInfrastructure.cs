@@ -468,7 +468,7 @@ public static class ErpRecordAuthorization
         string action,
         CancellationToken cancellationToken)
     {
-        if (IsSchoolAdministrator(user))
+        if (user.IsInRole("SuperAdmin"))
         {
             return true;
         }
@@ -507,6 +507,11 @@ public static class ErpRecordAuthorization
 
     private static bool HasDefaultRolePermission(ClaimsPrincipal user, string screenId, string action)
     {
+        if (user.IsInRole("SuperAdmin") || user.IsInRole("Principal"))
+        {
+            return true;
+        }
+
         if (user.IsInRole("Student"))
         {
             return action == "canView" && screenId.StartsWith("lms-", StringComparison.Ordinal);

@@ -350,7 +350,7 @@ function hasDefaultRoleMenuAccess(role, menuId) {
 }
 
 function getScreenPermissions(myPermissions, role, menuId) {
-  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) {
+  if (role === "SuperAdmin" || myPermissions?.isUnrestricted) {
     return { canView: true, canCreate: true, canEdit: true, canDelete: true, canExport: true, canApprove: true };
   }
   if (myPermissions?.hasCustomPermissions) {
@@ -432,7 +432,7 @@ function filterErpNavigation(navigation, myPermissions, role) {
 }
 
 function canAccessErpModuleCard(moduleId, myPermissions, role) {
-  if (["SuperAdmin", "Principal"].includes(role) || myPermissions?.isUnrestricted) return true;
+  if (role === "SuperAdmin" || myPermissions?.isUnrestricted) return true;
   const filtered = filterErpNavigation(getErpNavigation(moduleId), myPermissions, role);
   return filtered.some((group) => group.items.some((item) =>
     item.children?.length ? item.children.some((child) => child.id !== "dashboard") : item.id !== "dashboard",
@@ -668,7 +668,7 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
   const schoolName = erpContext?.school?.name || "Greenfield Academy";
   const branches = erpContext?.branches || [];
   const checklist = erpContext?.checklist || {};
-  const isPrincipalOrAdmin = ["SuperAdmin", "Principal"].includes(account?.role);
+  const canReviewApprovals = canViewErpMenu(myPermissions, account?.role, "hrms-verify-teachers");
   const steps = [
     { done: checklist.hasProfile && checklist.hasBranch, label: "1. School profile & branches", moduleId: "setup", screen: "Branches / campuses" },
     { done: checklist.hasSession && checklist.hasClasses, label: "2. Academic year & classes", moduleId: "setup", screen: "Classes & sections" },
@@ -702,7 +702,7 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
         <p className="eyebrow">{schoolName.toUpperCase()} · {erpContext?.activeSession || "2025-26"}</p>
         <h1>Choose a module to get started.</h1>
         <p className="welcome-subtitle">Simple, step-by-step modules designed for single or multi-branch schools.</p>
-        {isPrincipalOrAdmin && erpContext?.pendingApprovalsCount > 0 && (
+        {canReviewApprovals && erpContext?.pendingApprovalsCount > 0 && (
           <button
             type="button"
             className="approval-alert-banner"
@@ -727,17 +727,24 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
             </button>
           </div>
           <div className="quick-start-steps">
-            {steps.map((step) => (
-              <button
-                key={step.label}
-                type="button"
-                className={`quick-step-pill ${step.done ? "quick-step-done" : ""}`}
-                onClick={() => onSelect(step.moduleId, step.screen)}
-              >
-                <span className="quick-step-check">{step.done ? <Check size={13} /> : <ArrowRight size={13} />}</span>
-                <span>{step.label}</span>
-              </button>
-            ))}
+            {steps.map((step) => {
+              const targetScreen = erpModuleByLabel[step.screen];
+              const stepAllowed = canAccessErpModuleCard(step.moduleId, myPermissions, account?.role)
+                && canViewErpMenu(myPermissions, account?.role, targetScreen?.id || "");
+              return (
+                <button
+                  key={step.label}
+                  type="button"
+                  className={`quick-step-pill ${step.done ? "quick-step-done" : ""}`}
+                  disabled={!stepAllowed}
+                  title={!stepAllowed ? "Permission required to open this screen" : step.label}
+                  onClick={() => stepAllowed && onSelect(step.moduleId, step.screen)}
+                >
+                  <span className="quick-step-check">{step.done ? <Check size={13} /> : <ArrowRight size={13} />}</span>
+                  <span>{step.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
         <div className="module-card-grid">
@@ -1128,7 +1135,7 @@ function ErpWorkspace({
   const [expandedMenus, setExpandedMenus] = useState({});
   const module = erpModuleCards.find((entry) => entry.id === moduleId);
   const navigation = filterErpNavigation(getErpNavigation(moduleId), myPermissions, account?.role);
-  const isPrincipalOrAdmin = ["SuperAdmin", "Principal"].includes(account?.role);
+  const canReviewApprovals = canViewErpMenu(myPermissions, account?.role, "hrms-verify-teachers");
   const schoolName = erpContext?.school?.name || "Greenfield Academy";
   const branches = erpContext?.branches || [];
   const dynamicOptions = buildDynamicOptions(erpContext);
@@ -1212,7 +1219,7 @@ function ErpWorkspace({
             <strong>{active === "Dashboard" ? "Overview" : active}</strong>
           </div>
           <div className="top-actions">
-            {isPrincipalOrAdmin && erpContext?.pendingApprovalsCount > 0 && (
+            {canReviewApprovals && erpContext?.pendingApprovalsCount > 0 && (
               <button
                 type="button"
                 className="approval-topbar-pill"
@@ -1326,19 +1333,22 @@ function StudentTable({ students: rows, compact = false }) {
 function ModulePage({ title, moduleId, account, myPermissions, erpContext, activeBranch, dynamicOptions, onContextChanged }) {
   const module = erpModuleByLabel[title];
   const perms = getScreenPermissions(myPermissions, account?.role, module?.id || "");
-  if (moduleId === "setup" && module) {
-    return <SetupPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
-  }
-  if (moduleId === "user-management" && module?.id === "role-menu-permissions") return <RolePermissionsPage />;
-  if (moduleId === "user-management" && module?.id === "security-audit-logs") return <AuditLogsPage module={module} perms={perms} />;
   if (!module) {
     return <div className="panel module-error">This menu item does not have a configured module yet.</div>;
   }
+  if (!perms.canView) {
+    return <div className="panel module-error">Access restricted: you do not have permission to view <strong>{module.label}</strong>.</div>;
+  }
+  if (moduleId === "setup") {
+    return <SetupPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+  }
+  if (moduleId === "user-management" && module.id === "role-menu-permissions") return <RolePermissionsPage />;
+  if (moduleId === "user-management" && module.id === "security-audit-logs") return <AuditLogsPage module={module} perms={perms} />;
   if (module.id === "employees") {
     return <StaffProfilesPage activeBranch={activeBranch} branches={erpContext?.branches || []} perms={perms} onContextChanged={onContextChanged} />;
   }
   if (module.id === "hrms-verify-teachers") {
-    return <VerifyTeachersPage onContextChanged={onContextChanged} />;
+    return <VerifyTeachersPage perms={perms} onContextChanged={onContextChanged} />;
   }
   if (module.id === "hrms-geofence") {
     return <GeofenceMapPage erpContext={erpContext} activeBranch={activeBranch} />;
@@ -1347,9 +1357,9 @@ function ModulePage({ title, moduleId, account, myPermissions, erpContext, activ
     return <StaffAttendanceHistoryPage activeBranch={activeBranch} />;
   }
   if (module.id === "recorded-lessons") {
-    return <RecordedLessonsPage module={module} activeBranch={activeBranch} dynamicOptions={dynamicOptions} />;
+    return <RecordedLessonsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} />;
   }
-  if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage />;
+  if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage perms={perms} />;
   if (moduleId === "user-management" && module.id === "roles-permissions") {
     return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
@@ -1406,6 +1416,10 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
   }, [module.id, activeBranch]);
 
   function startCreate() {
+    if (!perms?.canCreate) {
+      setError("View only: you do not have permission to create records here.");
+      return;
+    }
     setEditingId("");
     const defaults = Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""]));
     if (activeBranch && activeBranch !== "ALL" && Object.hasOwn(defaults, "branch")) {
@@ -1418,6 +1432,10 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
   }
 
   function startEdit(record) {
+    if (!perms?.canEdit) {
+      setError("View only: you do not have permission to edit records here.");
+      return;
+    }
     setEditingId(record.id);
     setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, record.fields[field.name] ?? ""])));
     setError("");
@@ -1427,6 +1445,10 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
 
   async function saveRecord(event) {
     event.preventDefault();
+    if (editingId ? !perms?.canEdit : !perms?.canCreate) {
+      setError("Permission denied: you only have view access on this screen.");
+      return;
+    }
     const titleField = module.fields[0];
     const title = formValues[titleField.name]?.trim();
     if (!title) {
@@ -1458,6 +1480,10 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
   }
 
   async function deleteRecord(record) {
+    if (!perms?.canDelete) {
+      setError("View only: you do not have permission to delete records here.");
+      return;
+    }
     if (!window.confirm(`Delete "${record.title}"? This cannot be undone.`)) return;
     setError("");
     setNotice("");
@@ -1485,11 +1511,13 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
       <div className="page-title-row setup-title-row">
         <div><p className="eyebrow">ERP CONFIGURATION · {module.label.toUpperCase()}</p><h1>{module.label}</h1><p className="welcome-subtitle">Configure organization, academics, and system-wide defaults for your school.</p></div>
         <div className="welcome-actions">
-          {perms.canExport && visibleRecords.length > 0 && (
+          {visibleRecords.length > 0 && (
             <button
               type="button"
               className="button button-outline"
-              onClick={() => exportRowsToCsv(
+              disabled={!perms.canExport}
+              title={!perms.canExport ? "View only — Export permission required" : "Export CSV"}
+              onClick={() => perms.canExport && exportRowsToCsv(
                 `${module.id}.csv`,
                 [...module.fields.map((f) => f.label), "Updated"],
                 visibleRecords.map((r) => [...module.fields.map((f) => r.fields[f.name] ?? ""), r.updatedAtUtc || ""]),
@@ -1498,19 +1526,27 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
               <Download size={14} /> Export CSV
             </button>
           )}
-          {perms.canCreate && <button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {module.label.toLowerCase()}</button>}
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={!perms.canCreate}
+            title={!perms.canCreate ? "View only — Create permission required" : ""}
+            onClick={startCreate}
+          >
+            <Plus size={15} /> Add {module.label.toLowerCase()}
+          </button>
         </div>
       </div>
       <div className="setup-context-bar"><span className="setup-context-icon"><Settings size={16} /></span><div><strong>Simple school setup</strong><small>Complete School & branches first, then Academic year & classes, then Holidays & defaults.</small></div><span className="setup-record-count">{records.length} saved</span><button className="icon-button" onClick={loadRecords} aria-label="Refresh setup records"><RefreshCw size={15} /></button></div>
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
-      {formOpen && (
+      {formOpen && (editingId ? perms.canEdit : perms.canCreate) && (
         <form className="panel erp-record-form setup-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE CONFIGURATION" : "NEW CONFIGURATION"}</p><h2>{editingId ? `Edit ${module.label.toLowerCase()}` : module.label}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
           <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
           {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Uploaded school logo is stored securely in MongoDB GridFS.</p>}
           {error && <div className="form-error" role="alert">{error}</div>}
-          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
+          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms.canEdit : !perms.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
         </form>
       )}
       <div className="panel table-panel setup-records-panel">
@@ -1519,7 +1555,7 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
           {pagedRecords.map((record) => {
             const lockedRole = module.id === "roles-permissions"
               && (record.fields.isSystemRole === "true" || record.fields.roleCode === "SUPER_ADM");
-            return <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{field.type === "file" && record.fields[field.name]?.startsWith("/api/setup/files/") ? <img src={`${API_BASE_URL}${record.fields[field.name]}`} alt={field.label} className="setup-logo-thumb" /> : index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td>{lockedRole ? <span className="rbac-lock-badge"><ShieldCheck size={13} /> Locked</span> : <div className="record-row-actions">{perms.canEdit && <button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button>}{perms.canDelete && <button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button>}</div>}</td></tr>;
+            return <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{field.type === "file" && record.fields[field.name]?.startsWith("/api/setup/files/") ? <img src={`${API_BASE_URL}${record.fields[field.name]}`} alt={field.label} className="setup-logo-thumb" /> : index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td>{lockedRole ? <span className="rbac-lock-badge"><ShieldCheck size={13} /> Locked</span> : <div className="record-row-actions"><button type="button" className="row-more" disabled={!perms.canEdit} title={!perms.canEdit ? "View only — Edit permission required" : `Edit ${record.title}`} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms.canDelete} title={!perms.canDelete ? "View only — Delete permission required" : `Delete ${record.title}`} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div>}</td></tr>;
           })}
           {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No configurations match your search." : "No configurations yet. Add the first one to get started."}</td></tr>}
           {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading setup configurations…</td></tr>}
@@ -1689,16 +1725,27 @@ function RolePermissionsPage() {
     setNotice("");
   }
 
-  function setVisibleViewOnly() {
+  function setMenusMode(itemsToUpdate, mode) {
     setPermissions((current) => {
       const next = { ...current };
-      for (const menu of allVisibleMenuItems) {
-        next[menu.id] = Object.fromEntries(actions.map(([key]) => [key, key === "canView"]));
+      for (const menu of itemsToUpdate) {
+        next[menu.id] = Object.fromEntries(actions.map(([key]) => [
+          key,
+          mode === "all" ? true : mode === "view" ? key === "canView" : false,
+        ]));
       }
       return next;
     });
-    setDirtyMenuIds((current) => new Set([...current, ...allVisibleMenuItems.map((menu) => menu.id)]));
+    setDirtyMenuIds((current) => new Set([...current, ...itemsToUpdate.map((menu) => menu.id)]));
     setNotice("");
+  }
+
+  function setVisibleViewOnly() {
+    setMenusMode(allVisibleMenuItems, "view");
+  }
+
+  function clearVisibleMenus() {
+    setMenusMode(allVisibleMenuItems, "none");
   }
 
   async function saveMatrix() {
@@ -1719,17 +1766,13 @@ function RolePermissionsPage() {
       const existing = permissionRecords.find((record) =>
         record.fields.userId === selectedUser.id && record.fields.permissionKey === permissionKey,
       );
-      const hasAnyPermission = actions.some(([key]) => current[key]);
-      return { permissionKey, current, existing, hasAnyPermission };
-    }).filter((change) => change.hasAnyPermission || change.existing);
+      return { permissionKey, current, existing };
+    });
 
     try {
       const requests = changes.map(({ permissionKey, current, existing }) => {
         const menu = allMenus.find((entry) => entry.id === permissionKey);
         if (!menu) throw new Error(`Menu "${permissionKey}" could not be resolved.`);
-        if (!actions.some(([key]) => current[key]) && existing) {
-          return () => apiFetch(`/api/erp/role-menu-permissions/records/${existing.id}`, { method: "DELETE" }).then(readApiResponse);
-        }
         const fields = {
           userId: selectedUser.id,
           username: selectedUser.username,
@@ -1818,11 +1861,22 @@ function RolePermissionsPage() {
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       <div className="panel table-panel rbac-matrix-panel">
-        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div><div className="table-actions"><button className="filter-button" onClick={setVisibleViewOnly} disabled={!selectedUser}>Select all view only</button><button className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div><div className="table-actions"><button type="button" className="filter-button" onClick={setVisibleViewOnly} disabled={!selectedUser || !allVisibleMenuItems.length}>Select all view only</button><button type="button" className="filter-button danger-action" onClick={clearVisibleMenus} disabled={!selectedUser || !allVisibleMenuItems.length}>Remove module access</button><button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div></div>
         <div className="table-scroll"><table><thead><tr><th>MODULE / MENU NAME</th>{actions.map(([, label]) => <th className="rbac-action-heading" key={label}>{label.toUpperCase()}</th>)}</tr></thead><tbody>
           {visibleModules.map((module) => (
             <Fragment key={module.id}>
-              <tr className="rbac-module-row"><td colSpan={actions.length + 1}>{module.label}</td></tr>
+              <tr className="rbac-module-row">
+                <td colSpan={actions.length + 1}>
+                  <div className="rbac-module-header">
+                    <span>{module.label}</span>
+                    <div className="rbac-module-quick-actions">
+                      <button type="button" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "all")}>Select all</button>
+                      <button type="button" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "view")}>View only</button>
+                      <button type="button" className="danger-action" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "none")}>Remove module</button>
+                    </div>
+                  </div>
+                </td>
+              </tr>
               {module.items.map((menu) => <tr key={menu.id}><td className="rbac-menu-name">{menu.label}</td>{actions.map(([key, label]) => <td className="rbac-checkbox-cell" key={key}><input type="checkbox" aria-label={`${label} for ${menu.label}`} disabled={!selectedUser} checked={Boolean(permissions[menu.id]?.[key])} onChange={(event) => updatePermission(menu.id, key, event.target.checked)} /></td>)}</tr>)}
             </Fragment>
           ))}
@@ -1991,7 +2045,7 @@ function ErpField({ field, optionsOverride, value, onChange }) {
   );
 }
 
-function AutomaticTimetablePage() {
+function AutomaticTimetablePage({ perms }) {
   const [academicYear, setAcademicYear] = useState("2025-26");
   const [schoolDays, setSchoolDays] = useState(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
   const [periodsPerDay, setPeriodsPerDay] = useState("5");
@@ -2003,6 +2057,7 @@ function AutomaticTimetablePage() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
+  const canGenerate = !perms || perms.canCreate || perms.canEdit;
 
   useEffect(() => {
     let active = true;
@@ -2019,6 +2074,10 @@ function AutomaticTimetablePage() {
 
   async function generateTimetable(event) {
     event.preventDefault();
+    if (!canGenerate) {
+      setError("View only: you do not have permission to generate timetables.");
+      return;
+    }
     setGenerating(true);
     setError("");
     try {
@@ -2065,7 +2124,7 @@ function AutomaticTimetablePage() {
           {timetableField("lunchEndTime", "Lunch ends", lunchEndTime, setLunchEndTime, "time", true)}
         </div>
         <p className="timetable-help">Each class needs teacher-subject mappings whose weekly periods total {schoolDays.length * Number(periodsPerDay || 0)}. Teacher availability marked “Not available” is respected.</p>
-        <div className="record-form-actions"><button type="submit" className="button button-primary" disabled={generating || !schoolDays.length}>{generating ? "Generating schedules..." : "Generate timetable"}</button></div>
+        <div className="record-form-actions"><button type="submit" className="button button-primary" disabled={generating || !schoolDays.length || !canGenerate} title={!canGenerate ? "View only — Create/Edit permission required" : ""}>{generating ? "Generating schedules..." : "Generate timetable"}</button></div>
       </form>
       {timetable && <div className="module-insight"><div className="module-insight-icon"><Check size={18} /></div><div><strong>{timetable.classes.length} class schedules generated for {timetable.academicYear}</strong><span>Generated {new Date(timetable.generatedAtUtc).toLocaleString()} · Lunch {timetable.lunchStartTime}–{timetable.lunchEndTime}</span></div></div>}
       {loading && <div className="panel timetable-empty">Loading the saved timetable...</div>}
@@ -2122,6 +2181,10 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
   }, [module.id, activeBranch]);
 
   function startCreate() {
+    if (!perms?.canCreate) {
+      setError("View only: you do not have permission to create records here.");
+      return;
+    }
     setEditingId("");
     const defaults = Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""]));
     if (activeBranch && activeBranch !== "ALL" && Object.hasOwn(defaults, "branch")) {
@@ -2134,6 +2197,10 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
   }
 
   function startEdit(record) {
+    if (!perms?.canEdit) {
+      setError("View only: you do not have permission to edit records here.");
+      return;
+    }
     setEditingId(record.id);
     setFormValues(Object.fromEntries(module.fields.map((field) => [field.name, record.fields[field.name] ?? ""])));
     setError("");
@@ -2143,6 +2210,10 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
 
   async function saveRecord(event) {
     event.preventDefault();
+    if (editingId ? !perms?.canEdit : !perms?.canCreate) {
+      setError("Permission denied: you only have view access on this screen.");
+      return;
+    }
     const titleField = module.fields[0];
     const title = formValues[titleField.name]?.trim();
     if (!title) {
@@ -2194,6 +2265,10 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
   }
 
   async function deleteRecord(record) {
+    if (!perms?.canDelete) {
+      setError("View only: you do not have permission to delete records here.");
+      return;
+    }
     if (!window.confirm(`Delete "${record.title}"? This cannot be undone.`)) return;
     setError("");
     setNotice("");
@@ -2209,6 +2284,10 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
   }
 
   async function convertEnquiryToStudent(record) {
+    if (!perms?.canCreate) {
+      setError("View only: you do not have permission to enroll students.");
+      return;
+    }
     setError("");
     setNotice("");
     const studentName = record.fields.studentName || record.title;
@@ -2267,11 +2346,13 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
       <div className="page-title-row">
         <div><p className="eyebrow">SCHOOL ERP · {module.id.toUpperCase().replaceAll("-", " ")}</p><h1>{module.label}</h1><p className="welcome-subtitle">Manage {recordNoun} records {activeBranch && activeBranch !== "ALL" ? `for branch ${activeBranch}` : "across your school"}.</p></div>
         <div className="welcome-actions">
-          {perms?.canExport && visibleRecords.length > 0 && (
+          {visibleRecords.length > 0 && (
             <button
               type="button"
               className="button button-outline"
-              onClick={() => exportRowsToCsv(
+              disabled={!perms?.canExport}
+              title={!perms?.canExport ? "View only — Export permission required" : "Export CSV"}
+              onClick={() => perms?.canExport && exportRowsToCsv(
                 `${module.id}.csv`,
                 [...module.fields.map((f) => f.label), "Updated"],
                 visibleRecords.map((r) => [...module.fields.map((f) => r.fields[f.name] ?? ""), r.updatedAtUtc || ""]),
@@ -2280,24 +2361,32 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
               <Download size={14} /> Export CSV
             </button>
           )}
-          {perms?.canCreate && <button className="button button-primary" onClick={startCreate}><Plus size={15} /> Add {recordNoun}</button>}
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={!perms?.canCreate}
+            title={!perms?.canCreate ? "View only — Create permission required" : ""}
+            onClick={startCreate}
+          >
+            <Plus size={15} /> Add {recordNoun}
+          </button>
         </div>
       </div>
       <div className="module-insight"><div className="module-insight-icon"><Sparkles size={18} /></div><div><strong>{records.length} saved record{records.length === 1 ? "" : "s"}</strong><span>{activeBranch && activeBranch !== "ALL" ? `Filtered to branch ${activeBranch} (plus shared records).` : "Showing records across all branches."}</span></div><button onClick={loadRecords} aria-label="Refresh records"><RefreshCw size={15} /></button></div>
       {error && !formOpen && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
-      {formOpen && (
+      {formOpen && (editingId ? perms?.canEdit : perms?.canCreate) && (
         <form className="panel erp-record-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE RECORD" : "NEW RECORD"}</p><h2>{editingId ? `Edit ${recordNoun}` : `Add ${recordNoun}`}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
           <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
           {error && <div className="form-error" role="alert">{error}</div>}
-          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? "Saving..." : editingId ? "Save changes" : `Create ${recordNoun}`}</button></div>
+          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms?.canEdit : !perms?.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : `Create ${recordNoun}`}</button></div>
         </form>
       )}
       <div className="panel table-panel">
         <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">All records <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
         <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
-          {pagedRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions">{module.id === "enquiry-inbox" && perms?.canCreate && record.fields.status !== "Completed" && <button type="button" className="button button-outline verify-row-btn" onClick={() => convertEnquiryToStudent(record)}>Enroll</button>}{perms?.canEdit && <button className="row-more" onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button>}{perms?.canDelete && <button className="row-more danger-action" onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button>}</div></td></tr>)}
+          {pagedRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions">{module.id === "enquiry-inbox" && record.fields.status !== "Completed" && <button type="button" className="button button-outline verify-row-btn" disabled={!perms?.canCreate} title={!perms?.canCreate ? "View only — Create permission required" : "Enroll to Student Directory"} onClick={() => convertEnquiryToStudent(record)}>Enroll</button>}<button type="button" className="row-more" disabled={!perms?.canEdit} title={!perms?.canEdit ? "View only — Edit permission required" : `Edit ${record.title}`} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms?.canDelete} title={!perms?.canDelete ? "View only — Delete permission required" : `Delete ${record.title}`} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div></td></tr>)}
           {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No records match your search." : "No records yet. Add the first one to get started."}</td></tr>}
           {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading records from MongoDB Atlas…</td></tr>}
         </tbody></table></div>
@@ -2985,6 +3074,10 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms,
   async function submitStaff(event) {
     event.preventDefault();
     const isEditing = Boolean(editingProfile);
+    if (isEditing ? (perms && !perms.canEdit) : (perms && !perms.canCreate)) {
+      setError("View only: you do not have permission to save changes.");
+      return;
+    }
     if (!values.username?.trim() || !values.role || !values.gender || !values.idProofType || (!isEditing && (!values.password || !photoFile || !idProofFile))) {
       setError(
         isEditing
@@ -3070,11 +3163,13 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms,
           </p>
         </div>
         <div className="welcome-actions">
-          {perms?.canExport && filteredProfiles.length > 0 && (
+          {filteredProfiles.length > 0 && (
             <button
               type="button"
               className="button button-outline"
-              onClick={() => exportRowsToCsv(
+              disabled={!perms?.canExport}
+              title={!perms?.canExport ? "View only — Export permission required" : "Export CSV"}
+              onClick={() => perms?.canExport && exportRowsToCsv(
                 isUserMode ? "users.csv" : "staff-teachers.csv",
                 ["Name", "Father Name", "Login ID", "Role", "Branch", "Gender", "Email ID", "ID Proof", "ID Proof Number", "Status"],
                 filteredProfiles.map((p) => [p.name, p.fatherName, p.username, p.role || "Teacher", p.branchCode || "ALL", p.gender, p.email, p.idProofType, p.idProofNumber, p.isDeactivated ? "Deactivated" : p.status]),
@@ -3083,23 +3178,24 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms,
               <Download size={14} /> Export CSV
             </button>
           )}
-          {(!perms || perms.canCreate || editingProfile) && (
-            <button
-              type="button"
-              className="button button-primary"
-              onClick={() => {
-                if (formOpen) {
-                  resetFormState();
-                  setFormOpen(false);
-                } else {
-                  resetFormState();
-                  setFormOpen(true);
-                }
-              }}
-            >
-              <Plus size={15} /> {formOpen ? "Hide form" : (isUserMode ? "Create user" : "Create staff & teacher")}
-            </button>
-          )}
+          <button
+            type="button"
+            className="button button-primary"
+            disabled={!perms?.canCreate && !editingProfile}
+            title={!perms?.canCreate && !editingProfile ? "View only — Create permission required" : ""}
+            onClick={() => {
+              if (!perms?.canCreate && !formOpen) return;
+              if (formOpen) {
+                resetFormState();
+                setFormOpen(false);
+              } else {
+                resetFormState();
+                setFormOpen(true);
+              }
+            }}
+          >
+            <Plus size={15} /> {formOpen ? "Hide form" : (isUserMode ? "Create user" : "Create staff & teacher")}
+          </button>
         </div>
       </div>
 
@@ -3247,27 +3343,26 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms,
                   </td>
                   <td>
                     <div className="table-actions-icons">
-                      {(!perms || perms.canEdit) && (
-                        <button
-                          type="button"
-                          className="action-icon-btn action-edit"
-                          data-tooltip="Edit"
-                          title="Edit"
-                          aria-label={`Edit ${profile.name}`}
-                          onClick={() => startEdit(profile)}
-                        >
-                          <Pencil size={15} />
-                        </button>
-                      )}
-                      {isUserMode && (!perms || perms.canEdit) && (
+                      <button
+                        type="button"
+                        className="action-icon-btn action-edit"
+                        data-tooltip={!perms?.canEdit ? "View only — Edit required" : "Edit"}
+                        title={!perms?.canEdit ? "View only — Edit permission required" : "Edit"}
+                        aria-label={`Edit ${profile.name}`}
+                        disabled={!perms?.canEdit}
+                        onClick={() => perms?.canEdit && startEdit(profile)}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                      {isUserMode && (
                         <button
                           type="button"
                           className={`action-icon-btn ${profile.isDeactivated ? "action-activate" : "action-deactivate"}`}
-                          data-tooltip={profile.isDeactivated ? "Activate (allow sign-in)" : "Deactivate (block sign-in)"}
-                          title={profile.isDeactivated ? "Activate (allow sign-in)" : "Deactivate (block sign-in)"}
+                          data-tooltip={!perms?.canEdit ? "View only — Edit required" : (profile.isDeactivated ? "Activate (allow sign-in)" : "Deactivate (block sign-in)")}
+                          title={!perms?.canEdit ? "View only — Edit permission required" : (profile.isDeactivated ? "Activate (allow sign-in)" : "Deactivate (block sign-in)")}
                           aria-label={`${profile.isDeactivated ? "Activate" : "Deactivate"} ${profile.name}`}
-                          disabled={busyActionId === profile.accountId}
-                          onClick={() => toggleDeactivate(profile)}
+                          disabled={busyActionId === profile.accountId || !perms?.canEdit}
+                          onClick={() => perms?.canEdit && toggleDeactivate(profile)}
                         >
                           {profile.isDeactivated ? <Check size={15} /> : <Ban size={15} />}
                         </button>
@@ -3275,11 +3370,11 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms,
                       <button
                         type="button"
                         className="action-icon-btn action-view-password"
-                        data-tooltip="Show password"
-                        title="Show password"
+                        data-tooltip={!perms?.canEdit ? "View only — Edit required" : "Show password"}
+                        title={!perms?.canEdit ? "View only — Edit permission required" : "Show password"}
                         aria-label={`Show password for ${profile.username || profile.name}`}
-                        disabled={busyActionId === profile.accountId}
-                        onClick={() => revealPassword(profile)}
+                        disabled={busyActionId === profile.accountId || !perms?.canEdit}
+                        onClick={() => perms?.canEdit && revealPassword(profile)}
                       >
                         <Eye size={15} />
                       </button>
@@ -3308,7 +3403,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms,
   );
 }
 
-function VerifyTeachersPage({ onContextChanged }) {
+function VerifyTeachersPage({ perms, onContextChanged }) {
   const [pending, setPending] = useState([]);
   const [notes, setNotes] = useState({});
   const [search, setSearch] = useState("");
@@ -3319,6 +3414,7 @@ function VerifyTeachersPage({ onContextChanged }) {
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const canApprove = !perms || perms.canApprove;
 
   async function loadPending() {
     setLoading(true);
@@ -3338,6 +3434,10 @@ function VerifyTeachersPage({ onContextChanged }) {
   }, []);
 
   async function review(profile, decision) {
+    if (!canApprove) {
+      setError("View only: you do not have approve permission.");
+      return;
+    }
     setBusyId(profile.accountId);
     setError("");
     setNotice("");
@@ -3473,6 +3573,7 @@ function VerifyTeachersPage({ onContextChanged }) {
                     <input
                       className="verify-table-note"
                       placeholder="Optional note..."
+                      disabled={!canApprove}
                       value={notes[profile.accountId] || ""}
                       onChange={(event) => setNotes((current) => ({ ...current, [profile.accountId]: event.target.value }))}
                     />
@@ -3482,7 +3583,8 @@ function VerifyTeachersPage({ onContextChanged }) {
                       <button
                         type="button"
                         className="button button-outline verify-row-btn"
-                        disabled={busyId === profile.accountId}
+                        disabled={!canApprove || busyId === profile.accountId}
+                        title={!canApprove ? "View only — Approve permission required" : "Reject"}
                         onClick={() => review(profile, "Rejected")}
                       >
                         Reject
@@ -3490,7 +3592,8 @@ function VerifyTeachersPage({ onContextChanged }) {
                       <button
                         type="button"
                         className="button button-primary verify-row-btn"
-                        disabled={busyId === profile.accountId}
+                        disabled={!canApprove || busyId === profile.accountId}
+                        title={!canApprove ? "View only — Approve permission required" : "Approve"}
                         onClick={() => review(profile, "Approved")}
                       >
                         <Check size={13} /> {busyId === profile.accountId ? "Saving..." : "Approve"}
@@ -4007,7 +4110,9 @@ function GeofenceMapPage({ erpContext, activeBranch }) {
   );
 }
 
-function RecordedLessonsPage({ module, activeBranch, dynamicOptions }) {
+function RecordedLessonsPage({ module, perms, activeBranch, dynamicOptions }) {
+  const canCreate = !perms || perms.canCreate;
+  const canDelete = !perms || perms.canDelete;
   const [lessons, setLessons] = useState([]);
   const [formOpen, setFormOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -4125,6 +4230,10 @@ function RecordedLessonsPage({ module, activeBranch, dynamicOptions }) {
 
   async function uploadLesson(event) {
     event.preventDefault();
+    if (!canCreate) {
+      setError("View only: you do not have permission to upload videos.");
+      return;
+    }
     if (!file) {
       setError("Record or choose a video before uploading.");
       return;
@@ -4153,6 +4262,10 @@ function RecordedLessonsPage({ module, activeBranch, dynamicOptions }) {
   }
 
   async function deleteLesson(lesson) {
+    if (!canDelete) {
+      setError("View only: you do not have permission to delete videos.");
+      return;
+    }
     if (!window.confirm(`Delete the recorded lesson "${lesson.title}"?`)) return;
     try {
       await readApiResponse(await apiFetch(`/api/lms/recorded-lessons/${lesson.id}`, { method: "DELETE" }));
@@ -4166,10 +4279,10 @@ function RecordedLessonsPage({ module, activeBranch, dynamicOptions }) {
 
   return (
     <>
-      <div className="page-title-row"><div><p className="eyebrow">LEARNING MANAGEMENT · VIDEO LIBRARY</p><h1>Recorded lessons</h1><p className="welcome-subtitle">Record a lesson from your phone or computer camera, or upload an existing video.</p></div><button className="button button-primary" onClick={() => { setError(""); setFormOpen((current) => !current); }}><Video size={15} /> Record or upload video</button></div>
+      <div className="page-title-row"><div><p className="eyebrow">LEARNING MANAGEMENT · VIDEO LIBRARY</p><h1>Recorded lessons</h1><p className="welcome-subtitle">Record a lesson from your phone or computer camera, or upload an existing video.</p></div><button className="button button-primary" disabled={!canCreate} title={!canCreate ? "View only — Create permission required" : ""} onClick={() => { if (!canCreate) return; setError(""); setFormOpen((current) => !current); }}><Video size={15} /> Record or upload video</button></div>
       <div className="module-insight"><div className="module-insight-icon"><Video size={18} /></div><div><strong>Phone & camera recording supported</strong><span>MP4, WebM, MOV, or M4V · Up to 500 MB per lesson.</span></div><button onClick={() => setReload((current) => current + 1)} aria-label="Refresh videos"><RefreshCw size={15} /></button></div>
       {error && <div className="module-error" role="alert">{error}</div>}
-      {formOpen && (
+      {formOpen && canCreate && (
         <form className="panel erp-record-form" onSubmit={uploadLesson}>
           <div className="panel-heading"><div><p className="eyebrow">NEW CLASS RECORDING</p><h2>Record or upload lesson video</h2></div><button type="button" className="icon-button" onClick={() => { stopCameraStream(); setFormOpen(false); }} aria-label="Close upload form"><X size={18} /></button></div>
           <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={values[field.name]} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
@@ -4208,7 +4321,7 @@ function RecordedLessonsPage({ module, activeBranch, dynamicOptions }) {
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => { stopCameraStream(); setFormOpen(false); }}>Cancel</button><button className="button button-primary" disabled={uploading}>{uploading ? "Uploading..." : "Upload recording"}</button></div>
         </form>
       )}
-      <section className="recorded-video-grid">{lessons.map((lesson) => <article className="panel recorded-video-card" key={lesson.id}><video controls preload="metadata" src={`/api/lms/recorded-lessons/${lesson.id}/video`} /><div className="recorded-video-meta"><div><strong>{lesson.title}</strong><span>{lesson.grade}{lesson.section ? ` · Section ${lesson.section}` : ""} · {lesson.subject}</span><small>{lesson.teacher || "Teacher"} · {(lesson.size / (1024 * 1024)).toFixed(1)} MB</small></div><button className="row-more danger-action" onClick={() => deleteLesson(lesson)} aria-label={`Delete ${lesson.title}`}><Trash2 size={15} /></button></div></article>)}{!lessons.length && <div className="panel recorded-empty"><span><Video size={24} /></span><strong>No recorded lessons yet</strong><p>Record a class video from your phone or computer and share it with students.</p><button className="button button-outline" onClick={() => setFormOpen(true)}><Video size={14} /> Record or upload first video</button></div>}</section>
+      <section className="recorded-video-grid">{lessons.map((lesson) => <article className="panel recorded-video-card" key={lesson.id}><video controls preload="metadata" src={`/api/lms/recorded-lessons/${lesson.id}/video`} /><div className="recorded-video-meta"><div><strong>{lesson.title}</strong><span>{lesson.grade}{lesson.section ? ` · Section ${lesson.section}` : ""} · {lesson.subject}</span><small>{lesson.teacher || "Teacher"} · {(lesson.size / (1024 * 1024)).toFixed(1)} MB</small></div><button className="row-more danger-action" disabled={!canDelete} title={!canDelete ? "View only — Delete permission required" : `Delete ${lesson.title}`} onClick={() => deleteLesson(lesson)} aria-label={`Delete ${lesson.title}`}><Trash2 size={15} /></button></div></article>)}{!lessons.length && <div className="panel recorded-empty"><span><Video size={24} /></span><strong>No recorded lessons yet</strong><p>Record a class video from your phone or computer and share it with students.</p><button className="button button-outline" disabled={!canCreate} onClick={() => canCreate && setFormOpen(true)}><Video size={14} /> Record or upload first video</button></div>}</section>
     </>
   );
 }

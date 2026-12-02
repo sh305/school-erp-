@@ -135,7 +135,7 @@ public static class HrmsEndpoints
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
-            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+            var allowed = user.IsInRole("SuperAdmin") ||
                           await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canView", cancellationToken) ||
                           await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canView", cancellationToken);
             if (!allowed)
@@ -174,7 +174,7 @@ public static class HrmsEndpoints
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
-            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+            var allowed = user.IsInRole("SuperAdmin") ||
                           await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canCreate", cancellationToken) ||
                           await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canCreate", cancellationToken);
             if (!allowed)
@@ -231,7 +231,7 @@ public static class HrmsEndpoints
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
-            var allowed = ErpRecordAuthorization.IsSchoolAdministrator(user) ||
+            var allowed = user.IsInRole("SuperAdmin") ||
                           await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canEdit", cancellationToken) ||
                           await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canEdit", cancellationToken);
             if (!allowed)
@@ -265,16 +265,27 @@ public static class HrmsEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        endpoints.MapGet("/api/hrms/profiles/pending", async (
+        endpoints.MapGet("/api/hrms/profiles/pending", async Task<IResult> (
+            ClaimsPrincipal user,
+            MongoDB.Driver.IMongoDatabase database,
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
-                Results.Ok(await hrms.GetPendingProfilesAsync(cancellationToken)))
+        {
+            var allowed = user.IsInRole("SuperAdmin") ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "hrms-verify-teachers", "canView", cancellationToken);
+            if (!allowed)
+            {
+                return Results.Forbid();
+            }
+            return Results.Ok(await hrms.GetPendingProfilesAsync(cancellationToken));
+        })
             .WithName("ListPendingTeacherProfiles")
             .WithSummary("List profiles waiting for principal review.")
             .Produces<IReadOnlyList<TeacherProfileResponse>>()
-            .RequireAuthorization("SchoolAdministrators");
+            .Produces(StatusCodes.Status403Forbidden)
+            .RequireAuthorization();
 
-        endpoints.MapPatch("/api/hrms/profiles/{accountId}/review", async (
+        endpoints.MapPatch("/api/hrms/profiles/{accountId}/review", async Task<IResult> (
             string accountId,
             ReviewDecisionRequest request,
             ClaimsPrincipal user,
@@ -282,6 +293,12 @@ public static class HrmsEndpoints
             IHrmsService hrms,
             CancellationToken cancellationToken) =>
         {
+            var allowed = user.IsInRole("SuperAdmin") ||
+                          await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "hrms-verify-teachers", "canApprove", cancellationToken);
+            if (!allowed)
+            {
+                return Results.Forbid();
+            }
             if (request.Decision is not ("Approved" or "Rejected") || request.Note?.Length > 500)
             {
                 return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: "Choose Approved or Rejected and keep the note under 500 characters.");
@@ -304,8 +321,9 @@ public static class HrmsEndpoints
             .WithName("ReviewTeacherProfile")
             .WithSummary("Approve or reject a pending teacher profile.")
             .Produces<TeacherProfileResponse>()
+            .Produces(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .RequireAuthorization("SchoolAdministrators");
+            .RequireAuthorization();
 
         endpoints.MapGet("/api/hrms/profile-files/{fileId}", async (
             string fileId,
@@ -315,9 +333,10 @@ public static class HrmsEndpoints
             HttpContext httpContext,
             CancellationToken cancellationToken) =>
         {
-            var canReadAll = IsAdministrator(user) ||
+            var canReadAll = user.IsInRole("SuperAdmin") ||
                              await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "employees", "canView", cancellationToken) ||
-                             await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canView", cancellationToken);
+                             await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "user-accounts", "canView", cancellationToken) ||
+                             await ErpRecordAuthorization.HasMenuPermissionAsync(user, database, "hrms-verify-teachers", "canView", cancellationToken);
             var file = await hrms.GetProfileFileAsync(
                 fileId, AccountId(user), canReadAll, cancellationToken);
             if (file is null)

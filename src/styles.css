@@ -278,6 +278,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .rbac-matrix-panel table { min-width: 760px; }
 .rbac-matrix-panel th { position: sticky; top: 0; z-index: 1; background: #fff; }
 .rbac-matrix-panel .rbac-module-row td { padding: 9px 12px; background: #f3f6f2; color: #55705a; font-size: 8px; font-weight: 700; letter-spacing: .8px; }
+.rbac-module-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.rbac-module-quick-actions { display: inline-flex; align-items: center; gap: 6px; }
+.rbac-module-quick-actions button { padding: 3px 8px; border: 1px solid #d5e0d7; border-radius: 4px; background: #ffffff; color: #4c6454; font: 9px "DM Sans", sans-serif; font-weight: 600; cursor: pointer; }
+.rbac-module-quick-actions button:hover:not(:disabled) { background: #eaf2eb; }
+.rbac-module-quick-actions button.danger-action { color: #a83b37; border-color: #ead3d0; }
+.rbac-module-quick-actions button.danger-action:hover:not(:disabled) { background: #fcf1ef; }
+.rbac-module-quick-actions button:disabled, .button:disabled, .row-more:disabled, .filter-button:disabled, .quick-step-pill:disabled { opacity: 0.42; cursor: not-allowed; }
 .rbac-menu-name { color: #58685d; }
 .rbac-action-heading, .rbac-checkbox-cell { min-width: 70px; text-align: center; }
 .rbac-checkbox-cell input { width: 14px; height: 14px; accent-color: #4f7658; cursor: pointer; }
