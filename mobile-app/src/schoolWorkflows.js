@@ -282,6 +282,7 @@ function MobileProfileForm({
   onOpenCamera,
   includeCredentials = false,
   branches = [],
+  erpContext = null,
   isEditing = false,
   existingPhotoFileId = "",
   existingIdProofFileId = "",
@@ -340,7 +341,21 @@ function MobileProfileForm({
           {values.role === "Student" && (
             <>
               <InputField label="Grade / Class" value={values.grade} onChangeText={(text) => setValues((c) => ({ ...c, grade: text }))} />
+              {!!erpContext?.classes?.length && (
+                <View style={styles.optionWrap}>
+                  {erpContext.classes.map((cls) => (
+                    <Choice key={cls} label={cls} active={values.grade === cls} onPress={() => setValues((c) => ({ ...c, grade: cls }))} />
+                  ))}
+                </View>
+              )}
               <InputField label="Section" value={values.section} onChangeText={(text) => setValues((c) => ({ ...c, section: text }))} />
+              {!!(values.grade && erpContext?.classSections?.[values.grade]?.length ? erpContext.classSections[values.grade] : erpContext?.sections)?.length && (
+                <View style={styles.optionWrap}>
+                  {(values.grade && erpContext?.classSections?.[values.grade]?.length ? erpContext.classSections[values.grade] : erpContext.sections).map((sec) => (
+                    <Choice key={sec} label={sec} active={values.section === sec} onPress={() => setValues((c) => ({ ...c, section: sec }))} />
+                  ))}
+                </View>
+              )}
             </>
           )}
         </>
@@ -432,6 +447,7 @@ export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
   const [photoAsset, setPhotoAsset] = useState(null);
   const [profiles, setProfiles] = useState([]);
   const [branches, setBranches] = useState([]);
+  const [erpContext, setErpContext] = useState(null);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize] = useState(8);
@@ -450,7 +466,10 @@ export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
         apiRequest("/api/erp/context").catch(() => null),
       ]);
       setProfiles(Array.isArray(profileList) ? profileList : []);
-      if (ctx?.branches) setBranches(ctx.branches);
+      if (ctx) {
+        setErpContext(ctx);
+        if (ctx.branches) setBranches(ctx.branches);
+      }
     } catch {
       // ignore
     }
@@ -635,6 +654,7 @@ export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
                 onOpenCamera={openCamera}
                 includeCredentials
                 branches={branches}
+                erpContext={erpContext}
                 isEditing={Boolean(editingProfile)}
                 existingPhotoFileId={editingProfile?.photoFileId || ""}
                 existingIdProofFileId={editingProfile?.idProofFileId || ""}

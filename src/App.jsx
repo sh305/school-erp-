@@ -250,14 +250,18 @@ const events = [
   { day: "29", month: "NOV", title: "Founder's Day celebration", detail: "School auditorium · 4:00 PM" },
 ];
 
-function Brand({ inverse = false, schoolName = "" }) {
+function Brand({ inverse = false, schoolName = "", logoUrl = "", subtitle = "" }) {
   const cleanName = schoolName?.trim();
   return (
     <div className={`brand ${inverse ? "brand-inverse" : ""}`}>
-      <span className="brand-mark"><span /><span /><span /><span /></span>
+      {logoUrl?.startsWith("/api/setup/files/") ? (
+        <img src={`${API_BASE_URL}${logoUrl}`} alt={cleanName || "School logo"} className="brand-logo-img" />
+      ) : (
+        <span className="brand-mark"><span /><span /><span /><span /></span>
+      )}
       <span className="brand-copy">
-        <strong>{cleanName ? cleanName.toUpperCase() : "GREENFIELD"}</strong>
-        <small>{cleanName ? "SCHOOL ERP" : "ACADEMY"}</small>
+        <strong>{cleanName ? cleanName.toUpperCase() : "SCHOOL ERP"}</strong>
+        <small>{subtitle || (cleanName ? "SCHOOL ERP" : "SETUP PENDING")}</small>
       </span>
     </div>
   );
@@ -304,29 +308,38 @@ function SidebarMenuItem({ item, active, expandedMenus, setExpandedMenus, onSele
   );
 }
 
-function buildDynamicOptions(erpContext) {
+function buildDynamicOptions(erpContext, currentValues = {}) {
   if (!erpContext) return {};
   const branchLabels = (erpContext.branches || []).map((branch) =>
     branch.code ? `${branch.code} (${branch.name})` : branch.name,
   );
-  const options = {};
-  if (branchLabels.length) {
-    options.branch = branchLabels;
-    options.defaultBranch = branchLabels;
-    options.allowedBranches = branchLabels;
-    options.applicableBranch = ["All branches", ...branchLabels];
-  }
-  if (erpContext.classes?.length) options.grade = erpContext.classes;
-  if (erpContext.subjects?.length) options.subject = erpContext.subjects;
-  if (erpContext.teachers?.length) {
-    options.teacher = erpContext.teachers;
-    options.classTeacher = erpContext.teachers;
-    options.employeeName = erpContext.teachers;
-    options.manager = erpContext.teachers;
-  }
-  if (erpContext.activeSession) {
-    options.academicYear = Array.from(new Set([erpContext.activeSession, "2024-25", "2025-26", "2026-27"]));
-  }
+  const selectedGrade = currentValues?.grade || currentValues?.className || "";
+  const matchedClassSections = selectedGrade && erpContext.classSections
+    ? Object.entries(erpContext.classSections).find(
+        ([cls]) => cls.toLowerCase() === selectedGrade.trim().toLowerCase(),
+      )?.[1]
+    : null;
+  const options = {
+    branch: branchLabels,
+    defaultBranch: branchLabels,
+    allowedBranches: branchLabels,
+    applicableBranch: branchLabels.length ? ["All branches", ...branchLabels] : [],
+    grade: erpContext.classes || [],
+    section: matchedClassSections?.length ? matchedClassSections : (erpContext.sections || []),
+    subject: erpContext.subjects || [],
+    teacher: erpContext.teachers || [],
+    classTeacher: erpContext.teachers || [],
+    employeeName: erpContext.teachers || [],
+    manager: erpContext.teachers || [],
+    academicYear: erpContext.sessions || [],
+    houseName: erpContext.hostelHouses || [],
+    hostelName: erpContext.hostelHouses || [],
+    routeName: erpContext.transportRoutes || [],
+  };
+  if (erpContext.departments?.length) options.department = erpContext.departments;
+  if (erpContext.designations?.length) options.designation = erpContext.designations;
+  if (erpContext.roles?.length) options.roleName = erpContext.roles;
+  if (erpContext.feeHeads?.length) options.feeType = erpContext.feeHeads;
   return options;
 }
 
@@ -447,8 +460,18 @@ function App() {
   const [showAdmission, setShowAdmission] = useState(false);
   const [activeBranch, setActiveBranch] = useState(() => getActiveBranchCode());
   const [erpContext, setErpContext] = useState(null);
+  const [publicSetup, setPublicSetup] = useState(null);
   const [myPermissions, setMyPermissions] = useState(null);
   const [initialScreenLabel, setInitialScreenLabel] = useState("");
+
+  async function refreshPublicSetup() {
+    try {
+      const data = await readApiResponse(await apiFetch("/api/public/school-setup"));
+      setPublicSetup(data);
+    } catch {
+      // Public setup is optional on first launch.
+    }
+  }
 
   async function refreshErpContext() {
     try {
@@ -458,12 +481,14 @@ function App() {
       ]);
       setErpContext(contextData);
       if (permissionsData) setMyPermissions(permissionsData);
+      refreshPublicSetup();
     } catch {
       // Context is optional; fallback labels remain active if unreachable.
     }
   }
 
   useEffect(() => {
+    refreshPublicSetup();
     const token = window.sessionStorage.getItem(ERP_TOKEN_KEY);
     if (!token) return;
     apiFetch("/api/auth/me")
@@ -524,15 +549,17 @@ function App() {
   return view === "public" ? (
     <>
       <PublicSite
+        publicSetup={publicSetup}
         onDashboard={() => openPortal("Admin")}
         onApply={() => setShowAdmission(true)}
         onRole={openPortal}
       />
-      {showAdmission && <AdmissionModal onClose={() => setShowAdmission(false)} />}
+      {showAdmission && <AdmissionModal publicSetup={publicSetup} onClose={() => setShowAdmission(false)} />}
     </>
   ) : view === "erp-login" ? (
     <ErpLoginPage
       expectedRole="Administrator"
+      publicSetup={publicSetup}
       onLogin={(session) => { completeLogin(session); setView("erp-modules"); }}
       onWebsite={() => setView("public")}
     />
@@ -540,6 +567,7 @@ function App() {
     <PortalPage
       role={role}
       account={account}
+      publicSetup={publicSetup}
       onLogin={(session) => completeLogin(session)}
       onLogout={logout}
       onAdmin={() => openPortal("Admin")}
@@ -581,16 +609,19 @@ function App() {
   ) : (
     <>
       <PublicSite
+        publicSetup={publicSetup}
         onDashboard={() => openPortal("Admin")}
         onApply={() => setShowAdmission(true)}
         onRole={openPortal}
       />
-      {showAdmission && <AdmissionModal onClose={() => setShowAdmission(false)} />}
+      {showAdmission && <AdmissionModal publicSetup={publicSetup} onClose={() => setShowAdmission(false)} />}
     </>
   );
 }
 
-function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
+function ErpLoginPage({ onLogin, onWebsite, publicSetup, expectedRole = "Administrator" }) {
+  const schoolName = publicSetup?.school?.name || "";
+  const logoUrl = publicSetup?.school?.logoUrl || "";
   const [loginId, setLoginId] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -617,11 +648,11 @@ function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
 
   return (
     <main className="erp-gateway">
-      <header className="gateway-header"><Brand /><button className="portal-link" onClick={onWebsite}><ArrowUpRight size={14} /> Public website</button></header>
+      <header className="gateway-header"><Brand schoolName={schoolName} logoUrl={logoUrl} /><button className="portal-link" onClick={onWebsite}><ArrowUpRight size={14} /> Public website</button></header>
       <section className="erp-login-layout">
         <div className="erp-login-story">
           <span className="gateway-orbit gateway-orbit-one" /><span className="gateway-orbit gateway-orbit-two" />
-          <p className="eyebrow">GREENFIELD SCHOOL ERP</p>
+          <p className="eyebrow">{(schoolName || "School ERP").toUpperCase()}</p>
           <h1>Everything your school needs,<br /><em>all in one place.</em></h1>
           <p>Sign in to manage learning, books, people, transport and hostel operations from one connected workspace.</p>
           <div className="login-feature-pills"><span><BookOpen size={15} /> Learning</span><span><Library size={15} /> Library</span><span><Users size={15} /> People</span></div>
@@ -658,14 +689,15 @@ function ErpLoginPage({ onLogin, onWebsite, expectedRole = "Administrator" }) {
           <div className="login-default-note"><ShieldCheck size={15} /><span>Passwords are case-sensitive. Contact your school administrator if you need account help.</span></div>
         </form>
       </section>
-      <footer className="gateway-footer"><span>© 2024 Greenfield Academy</span><span><ShieldCheck size={13} /> School management workspace</span></footer>
+      <footer className="gateway-footer"><span>© {new Date().getFullYear()} {schoolName || "School ERP"}</span><span><ShieldCheck size={13} /> School management workspace</span></footer>
     </main>
   );
 }
 
 function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onChangeBranch, onSelect, onLogout }) {
   const [showAddons, setShowAddons] = useState(true);
-  const schoolName = erpContext?.school?.name || "Greenfield Academy";
+  const schoolName = erpContext?.school?.name || "";
+  const sessionLabel = erpContext?.activeSession || "";
   const branches = erpContext?.branches || [];
   const checklist = erpContext?.checklist || {};
   const canReviewApprovals = canViewErpMenu(myPermissions, account?.role, "hrms-verify-teachers");
@@ -682,12 +714,12 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
   return (
     <main className="erp-gateway module-launcher">
       <header className="gateway-header">
-        <Brand schoolName={erpContext?.school?.name} />
+        <Brand schoolName={schoolName} logoUrl={erpContext?.school?.logoUrl} />
         <div className="launcher-header-actions">
           <label className="branch-switcher-pill" aria-label="Active branch">
             <Building2 size={14} />
             <select value={activeBranch} onChange={(event) => onChangeBranch(event.target.value)}>
-              <option value="ALL">All branches ({branches.length || 1})</option>
+              <option value="ALL">All branches ({branches.length})</option>
               {branches.map((branch) => (
                 <option key={branch.code || branch.name} value={branch.code || branch.name}>
                   {branch.code ? `${branch.code} · ${branch.name}` : branch.name}
@@ -699,7 +731,7 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
         </div>
       </header>
       <section className="module-launcher-content">
-        <p className="eyebrow">{schoolName.toUpperCase()} · {erpContext?.activeSession || "2025-26"}</p>
+        <p className="eyebrow">{(schoolName || "School ERP").toUpperCase()} · {sessionLabel || "Configure Academic Year in School Setup"}</p>
         <h1>Choose a module to get started.</h1>
         <p className="welcome-subtitle">Simple, step-by-step modules designed for single or multi-branch schools.</p>
         {canReviewApprovals && erpContext?.pendingApprovalsCount > 0 && (
@@ -769,7 +801,7 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
         </div>
         <div className="launcher-note"><ShieldCheck size={16} /><span>Signed in as <strong>{account?.username || "super_admin"}</strong>. Active view: <strong>{activeBranch === "ALL" ? "All branches" : activeBranch}</strong>.</span></div>
       </section>
-      <footer className="gateway-footer"><span>© {new Date().getFullYear()} {schoolName}</span><span>Choose a module above</span></footer>
+      <footer className="gateway-footer"><span>© {new Date().getFullYear()} {schoolName || "School ERP"}</span><span>Choose a module above</span></footer>
     </main>
   );
 }
@@ -1136,7 +1168,8 @@ function ErpWorkspace({
   const module = erpModuleCards.find((entry) => entry.id === moduleId);
   const navigation = filterErpNavigation(getErpNavigation(moduleId), myPermissions, account?.role);
   const canReviewApprovals = canViewErpMenu(myPermissions, account?.role, "hrms-verify-teachers");
-  const schoolName = erpContext?.school?.name || "Greenfield Academy";
+  const schoolName = erpContext?.school?.name || "";
+  const sessionLabel = erpContext?.activeSession || "";
   const branches = erpContext?.branches || [];
   const dynamicOptions = buildDynamicOptions(erpContext);
 
@@ -1162,12 +1195,12 @@ function ErpWorkspace({
     <div className="erp-layout">
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""} ${sidebarHidden ? "sidebar-hidden" : ""}`}>
         <div className="sidebar-top">
-          <Brand schoolName={erpContext?.school?.name} />
+          <Brand schoolName={schoolName} logoUrl={erpContext?.school?.logoUrl} />
           <button className="icon-button mobile-menu-close" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={18} /></button>
         </div>
         <button className="school-switcher" onClick={onSelectModule}>
-          <span className="school-monogram">{schoolName.slice(0, 1).toUpperCase()}</span>
-          <span className="switcher-copy"><strong>{module?.label ?? schoolName}</strong><small>{schoolName} · {erpContext?.activeSession || "2025-26"}</small></span>
+          <span className="school-monogram">{(schoolName || "S").slice(0, 1).toUpperCase()}</span>
+          <span className="switcher-copy"><strong>{module?.label ?? (schoolName || "School ERP")}</strong><small>{schoolName || "School ERP"} · {sessionLabel || "Setup pending"}</small></span>
           <ChevronDown size={15} />
         </button>
         <div className="nav-scroll">
@@ -1259,7 +1292,7 @@ function ErpWorkspace({
               onContextChanged={onContextChanged}
             />
           )}
-          <footer className="app-footer"><span>© {new Date().getFullYear()} {schoolName}</span><span>{module?.label} · {activeBranch === "ALL" ? "All branches" : activeBranch} <Sparkles size={13} /></span></footer>
+          <footer className="app-footer"><span>© {new Date().getFullYear()} {schoolName || "School ERP"}</span><span>{module?.label} · {activeBranch === "ALL" ? "All branches" : activeBranch} <Sparkles size={13} /></span></footer>
         </div>
       </main>
     </div>
@@ -1340,12 +1373,12 @@ function ModulePage({ title, moduleId, account, myPermissions, erpContext, activ
     return <div className="panel module-error">Access restricted: you do not have permission to view <strong>{module.label}</strong>.</div>;
   }
   if (moduleId === "setup") {
-    return <SetupPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+    return <SetupPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
   }
   if (moduleId === "user-management" && module.id === "role-menu-permissions") return <RolePermissionsPage />;
   if (moduleId === "user-management" && module.id === "security-audit-logs") return <AuditLogsPage module={module} perms={perms} />;
   if (module.id === "employees") {
-    return <StaffProfilesPage activeBranch={activeBranch} branches={erpContext?.branches || []} perms={perms} onContextChanged={onContextChanged} />;
+    return <StaffProfilesPage activeBranch={activeBranch} branches={erpContext?.branches || []} erpContext={erpContext} perms={perms} onContextChanged={onContextChanged} />;
   }
   if (module.id === "hrms-verify-teachers") {
     return <VerifyTeachersPage perms={perms} onContextChanged={onContextChanged} />;
@@ -1357,30 +1390,29 @@ function ModulePage({ title, moduleId, account, myPermissions, erpContext, activ
     return <StaffAttendanceHistoryPage activeBranch={activeBranch} />;
   }
   if (module.id === "recorded-lessons") {
-    return <RecordedLessonsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} />;
+    return <RecordedLessonsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} />;
   }
-  if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage perms={perms} />;
+  if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage perms={perms} erpContext={erpContext} />;
   if (moduleId === "user-management" && module.id === "roles-permissions") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
   if (moduleId === "user-management" && module.id === "user-accounts") {
-    return <StaffProfilesPage mode="user" activeBranch={activeBranch} branches={erpContext?.branches || []} perms={perms} onContextChanged={onContextChanged} />;
+    return <StaffProfilesPage mode="user" activeBranch={activeBranch} branches={erpContext?.branches || []} erpContext={erpContext} perms={perms} onContextChanged={onContextChanged} />;
   }
   if (moduleId === "user-management" && module.id === "user-branch-access") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
+    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
   }
-  return <ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+  return <ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
 }
 
 function resolveFieldOptions(field, dynamicOptions) {
-  const dynamic = dynamicOptions?.[field.name];
-  if (dynamic?.length) {
-    return Array.from(new Set([...dynamic, ...(field.options || [])]));
+  if (dynamicOptions && Object.hasOwn(dynamicOptions, field.name)) {
+    return dynamicOptions[field.name];
   }
   return field.options;
 }
 
-function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChanged }) {
+function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -1424,6 +1456,9 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
     const defaults = Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""]));
     if (activeBranch && activeBranch !== "ALL" && Object.hasOwn(defaults, "branch")) {
       defaults.branch = activeBranch;
+    }
+    if (erpContext?.activeSession && Object.hasOwn(defaults, "academicYear")) {
+      defaults.academicYear = erpContext.activeSession;
     }
     setFormValues(defaults);
     setError("");
@@ -1543,7 +1578,7 @@ function SetupPage({ module, perms, activeBranch, dynamicOptions, onContextChang
       {formOpen && (editingId ? perms.canEdit : perms.canCreate) && (
         <form className="panel erp-record-form setup-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE CONFIGURATION" : "NEW CONFIGURATION"}</p><h2>{editingId ? `Edit ${module.label.toLowerCase()}` : module.label}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
-          <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
           {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Uploaded school logo is stored securely in MongoDB GridFS.</p>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms.canEdit : !perms.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
@@ -1606,7 +1641,12 @@ function SetupField({ field, optionsOverride, value, onChange }) {
   }
   if (options) {
     const selected = field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "");
-    return <label className="setup-field">{field.label}<Autocomplete multiple={Boolean(field.multiple)} freeSolo options={options} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} onInputChange={(_, nextValue, reason) => { if (reason === "input" && !field.multiple) onChange(nextValue); }} renderInput={(params) => <TextField {...params} size="small" placeholder={field.multiple ? "Choose one or more" : "Select or type"} />} /></label>;
+    const placeholder = field.setupDriven && !options.length
+      ? "Configure in School Setup first (or type)"
+      : field.multiple
+        ? "Choose one or more"
+        : "Select or type";
+    return <label className="setup-field">{field.label}<Autocomplete multiple={Boolean(field.multiple)} freeSolo options={options} noOptionsText={field.setupDriven ? "Not configured in School Setup yet" : "No options"} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} onInputChange={(_, nextValue, reason) => { if (reason === "input" && !field.multiple) onChange(nextValue); }} renderInput={(params) => <TextField {...params} size="small" placeholder={placeholder} />} /></label>;
   }
   if (field.type === "textarea") {
     return <label className="setup-field setup-field-wide">{field.label}<textarea required={field.required} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
@@ -2004,6 +2044,11 @@ async function readApiResponse(response) {
 function ErpField({ field, optionsOverride, value, onChange }) {
   const updateValue = (nextValue) => onChange(nextValue ?? "");
   const options = optionsOverride ?? field.options;
+  const placeholder = field.setupDriven && !options?.length
+    ? "Configure in School Setup first (or type)"
+    : field.multiple
+      ? "Choose one or more"
+      : "Search or select";
 
   if (field.type === "toggle") {
     return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => updateValue(value === "true" ? "false" : "true")}><i /></button></label>;
@@ -2026,12 +2071,13 @@ function ErpField({ field, optionsOverride, value, onChange }) {
           multiple={Boolean(field.multiple)}
           freeSolo
           options={options}
+          noOptionsText={field.setupDriven ? "Not configured in School Setup yet" : "No options"}
           value={field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "")}
           onChange={(_, nextValue) => updateValue(field.multiple ? nextValue.join(", ") : nextValue)}
           onInputChange={(_, nextValue, reason) => {
             if (reason === "input" && !field.multiple) updateValue(nextValue);
           }}
-          renderInput={(params) => <TextField {...params} required={field.required} size="small" />}
+          renderInput={(params) => <TextField {...params} required={field.required} size="small" placeholder={placeholder} />}
         />
       ) : (
         <input
@@ -2045,8 +2091,10 @@ function ErpField({ field, optionsOverride, value, onChange }) {
   );
 }
 
-function AutomaticTimetablePage({ perms }) {
-  const [academicYear, setAcademicYear] = useState("2025-26");
+function AutomaticTimetablePage({ perms, erpContext }) {
+  const configuredSessions = erpContext?.sessions || [];
+  const defaultSession = erpContext?.activeSession || configuredSessions[0] || "";
+  const [academicYear, setAcademicYear] = useState(defaultSession);
   const [schoolDays, setSchoolDays] = useState(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
   const [periodsPerDay, setPeriodsPerDay] = useState("5");
   const [periodLengthMinutes, setPeriodLengthMinutes] = useState("45");
@@ -2054,12 +2102,32 @@ function AutomaticTimetablePage({ perms }) {
   const [lunchStartTime, setLunchStartTime] = useState("12:45");
   const [lunchEndTime, setLunchEndTime] = useState("13:00");
   const [timetable, setTimetable] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState("");
   const canGenerate = !perms || perms.canCreate || perms.canEdit;
 
   useEffect(() => {
+    if (!academicYear && defaultSession) {
+      setAcademicYear(defaultSession);
+    }
+  }, [defaultSession, academicYear]);
+
+  useEffect(() => {
+    const offDays = erpContext?.systemPreferences?.weeklyOffDays;
+    if (offDays?.length) {
+      const allWeekDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+      const activeDays = allWeekDays.filter((day) => !offDays.some((off) => off.toLowerCase() === day.toLowerCase()));
+      if (activeDays.length) setSchoolDays(activeDays);
+    }
+  }, [erpContext?.systemPreferences?.weeklyOffDays]);
+
+  useEffect(() => {
+    if (!academicYear) {
+      setTimetable(null);
+      setLoading(false);
+      return undefined;
+    }
     let active = true;
     setLoading(true);
     setError("");
@@ -2115,7 +2183,7 @@ function AutomaticTimetablePage({ perms }) {
       <form className="panel erp-record-form" onSubmit={generateTimetable}>
         <div className="panel-heading"><div><p className="eyebrow">GENERATION SETTINGS</p><h2>School week & period times</h2></div><span className="badge badge-green"><i /> Teacher conflicts prevented</span></div>
         <div className="erp-form-grid timetable-settings-grid">
-          <ErpField field={{ name: "academicYear", label: "Academic year", type: "autocomplete", required: true, options: ["2024-25", "2025-26", "2026-27"] }} value={academicYear} onChange={setAcademicYear} />
+          <ErpField field={{ name: "academicYear", label: "Academic year", type: "autocomplete", setupDriven: true, required: true, options: configuredSessions }} value={academicYear} onChange={setAcademicYear} />
           <label className="timetable-days-field">School days<Autocomplete multiple options={["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]} value={schoolDays} onChange={(_, value) => setSchoolDays(value)} renderInput={(params) => <TextField {...params} size="small" placeholder="Choose days" />} /></label>
           {timetableField("periodsPerDay", "Periods per day", periodsPerDay, setPeriodsPerDay, "number", true)}
           {timetableField("periodLengthMinutes", "Period length (minutes)", periodLengthMinutes, setPeriodLengthMinutes, "number", true)}
@@ -2145,7 +2213,7 @@ function AutomaticTimetablePage({ perms }) {
   );
 }
 
-function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onContextChanged }) {
+function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -2189,6 +2257,9 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
     const defaults = Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""]));
     if (activeBranch && activeBranch !== "ALL" && Object.hasOwn(defaults, "branch")) {
       defaults.branch = activeBranch;
+    }
+    if (erpContext?.activeSession && Object.hasOwn(defaults, "academicYear")) {
+      defaults.academicYear = erpContext.activeSession;
     }
     setFormValues(defaults);
     setError("");
@@ -2291,7 +2362,11 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
     setError("");
     setNotice("");
     const studentName = record.fields.studentName || record.title;
-    const studentNumber = `ADM-${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`;
+    const rawPrefix = (erpContext?.systemPreferences?.admissionPrefix || "ADM-").trim();
+    const normalizedPrefix = rawPrefix.endsWith("-") ? rawPrefix : `${rawPrefix}-`;
+    const studentNumber = `${normalizedPrefix}${new Date().getFullYear()}-${String(Math.floor(100 + Math.random() * 900))}`;
+    const targetGrade = record.fields.grade || erpContext?.classes?.[0] || "";
+    const targetSection = (targetGrade && erpContext?.classSections?.[targetGrade]?.[0]) || erpContext?.sections?.[0] || "";
     try {
       await readApiResponse(await apiFetch("/api/erp/student-directory/records", {
         method: "POST",
@@ -2302,8 +2377,8 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
           fields: {
             studentNumber,
             fullName: studentName,
-            grade: record.fields.grade || "Grade 1",
-            section: "A",
+            grade: targetGrade,
+            section: targetSection,
             guardian: record.fields.parentName || "",
             phone: record.fields.phone || "",
             branch: record.fields.branch || (activeBranch !== "ALL" ? activeBranch : ""),
@@ -2378,7 +2453,7 @@ function ModuleRecordsPage({ module, perms, activeBranch, dynamicOptions, onCont
       {formOpen && (editingId ? perms?.canEdit : perms?.canCreate) && (
         <form className="panel erp-record-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE RECORD" : "NEW RECORD"}</p><h2>{editingId ? `Edit ${recordNoun}` : `Add ${recordNoun}`}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
-          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms?.canEdit : !perms?.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : `Create ${recordNoun}`}</button></div>
         </form>
@@ -2602,6 +2677,7 @@ function TeacherProfileFormFields({
   setIdProofFile,
   includeCredentials = false,
   branches = [],
+  erpContext = null,
   resetKey = 0,
   isEditing = false,
   existingPhotoFileId = "",
@@ -2753,20 +2829,28 @@ function TeacherProfileFormFields({
               <div className="erp-form-row-2">
                 <label>
                   Grade / Class
-                  <input
-                    required
-                    value={values.grade}
-                    onChange={(event) => setValues((current) => ({ ...current, grade: event.target.value }))}
-                    placeholder="e.g. Grade 8"
+                  <Autocomplete
+                    freeSolo
+                    options={erpContext?.classes || []}
+                    value={values.grade || ""}
+                    onChange={(_, nextValue) => setValues((current) => ({ ...current, grade: nextValue || "" }))}
+                    onInputChange={(_, nextValue, reason) => {
+                      if (reason === "input") setValues((current) => ({ ...current, grade: nextValue || "" }));
+                    }}
+                    renderInput={(params) => <TextField {...params} required size="small" placeholder={erpContext?.classes?.length ? "Select configured class" : "Configure classes in School Setup"} />}
                   />
                 </label>
                 <label>
                   Section
-                  <input
-                    required
-                    value={values.section}
-                    onChange={(event) => setValues((current) => ({ ...current, section: event.target.value }))}
-                    placeholder="e.g. A"
+                  <Autocomplete
+                    freeSolo
+                    options={(values.grade && erpContext?.classSections?.[values.grade]?.length) ? erpContext.classSections[values.grade] : (erpContext?.sections || [])}
+                    value={values.section || ""}
+                    onChange={(_, nextValue) => setValues((current) => ({ ...current, section: nextValue || "" }))}
+                    onInputChange={(_, nextValue, reason) => {
+                      if (reason === "input") setValues((current) => ({ ...current, section: nextValue || "" }));
+                    }}
+                    renderInput={(params) => <TextField {...params} required size="small" placeholder={erpContext?.sections?.length ? "Select section" : "Configure sections in School Setup"} />}
                   />
                 </label>
               </div>
@@ -2917,7 +3001,7 @@ function TeacherProfileFormFields({
   );
 }
 
-function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms, onContextChanged }) {
+function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpContext = null, perms, onContextChanged }) {
   const isUserMode = mode === "user";
   const emptyForm = {
     username: "",
@@ -3238,6 +3322,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], perms,
             setIdProofFile={setIdProofFile}
             includeCredentials
             branches={branches}
+            erpContext={erpContext}
             resetKey={resetKey}
             isEditing={Boolean(editingProfile)}
             existingPhotoFileId={editingProfile?.photoFileId || ""}
@@ -4110,7 +4195,7 @@ function GeofenceMapPage({ erpContext, activeBranch }) {
   );
 }
 
-function RecordedLessonsPage({ module, perms, activeBranch, dynamicOptions }) {
+function RecordedLessonsPage({ module, perms, activeBranch, erpContext, dynamicOptions }) {
   const canCreate = !perms || perms.canCreate;
   const canDelete = !perms || perms.canDelete;
   const [lessons, setLessons] = useState([]);
@@ -4285,7 +4370,7 @@ function RecordedLessonsPage({ module, perms, activeBranch, dynamicOptions }) {
       {formOpen && canCreate && (
         <form className="panel erp-record-form" onSubmit={uploadLesson}>
           <div className="panel-heading"><div><p className="eyebrow">NEW CLASS RECORDING</p><h2>Record or upload lesson video</h2></div><button type="button" className="icon-button" onClick={() => { stopCameraStream(); setFormOpen(false); }} aria-label="Close upload form"><X size={18} /></button></div>
-          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, dynamicOptions)} value={values[field.name]} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, values) ?? dynamicOptions)} value={values[field.name]} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
           <div className="video-capture-actions">
             <label className="button button-outline video-capture-btn">
               <Camera size={15} /> Record from phone camera
@@ -4326,14 +4411,20 @@ function RecordedLessonsPage({ module, perms, activeBranch, dynamicOptions }) {
   );
 }
 
-function PublicSite({ onDashboard, onApply, onRole }) {
+function PublicSite({ publicSetup, onDashboard, onApply, onRole }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const schoolName = publicSetup?.school?.name || "School Campus";
+  const schoolEmail = publicSetup?.school?.email || "admissions@school.edu";
+  const schoolPhone = publicSetup?.school?.phone || "+91 11 4567 8900";
+  const schoolAddress = publicSetup?.school?.address || "Campus Address";
+  const schoolLogoUrl = publicSetup?.school?.logoUrl || "";
+  const activeSession = publicSetup?.activeSession || "";
 
   return (
     <div className="public-site">
-      <div className="announcement"><Sparkles size={14} /><span>Admissions open for the 2025–26 school year</span><button onClick={onApply}>Enquire now <ArrowRight size={13} /></button></div>
+      <div className="announcement"><Sparkles size={14} /><span>{activeSession ? `Admissions open for the ${activeSession} school year` : "Admissions open — apply online"}</span><button onClick={onApply}>Enquire now <ArrowRight size={13} /></button></div>
       <header className="public-header">
-        <a className="brand-link" href="#home"><Brand /></a>
+        <a className="brand-link" href="#home"><Brand schoolName={publicSetup?.school?.name || ""} logoUrl={schoolLogoUrl} subtitle={schoolName ? "PUBLIC WEBSITE" : "SCHOOL PORTAL"} /></a>
         <nav className="public-nav"><a href="#about">Our school</a><a href="#learning">Learning</a><a href="#campus">Campus life</a><a href="#news">News & events</a></nav>
         <div className="public-header-actions">
           <button className="portal-link" onClick={onDashboard}>School ERP <ArrowUpRight size={14} /></button>
@@ -4352,15 +4443,15 @@ function PublicSite({ onDashboard, onApply, onRole }) {
         </nav>}
       </header>
       <main>
-        <section className="hero-section" id="home"><div className="hero-copy"><div className="hero-kicker"><span /> A SCHOOL THAT FEELS LIKE HOME</div><h1>Curious minds.<br /><em>Kind hearts.</em><br />Bright futures.</h1><p>Big ideas start with a little wonder. At Greenfield, every child is known, encouraged, and inspired to find their own way forward.</p><div className="hero-actions"><button className="button button-primary" onClick={onApply}>Start your journey <ArrowRight size={16} /></button><a href="#about" className="discover-link">Discover Greenfield <span><ArrowDown size={14} /></span></a></div><div className="hero-social-proof"><div className="mini-avatars"><span>R</span><span>M</span><span>A</span><span>S</span></div><div><strong>A community of 1,200+ learners</strong><span>Growing brighter, together.</span></div></div></div><div className="hero-image-wrap"><img className="hero-image" src="https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1400&q=85" alt="Students learning together in a bright classroom" /><div className="image-shade" /><div className="hero-image-note"><span className="note-sun">✳</span><span><strong>Room to be you.</strong><small>Space to become anything.</small></span></div><div className="hero-image-caption"><span className="caption-dot" /> A place to belong</div><div className="hero-index">01 <span /> 04</div></div><div className="hero-decoration">G</div></section>
+        <section className="hero-section" id="home"><div className="hero-copy"><div className="hero-kicker"><span /> A SCHOOL THAT FEELS LIKE HOME</div><h1>Curious minds.<br /><em>Kind hearts.</em><br />Bright futures.</h1><p>Big ideas start with a little wonder. At {schoolName}, every child is known, encouraged, and inspired to find their own way forward.</p><div className="hero-actions"><button className="button button-primary" onClick={onApply}>Start your journey <ArrowRight size={16} /></button><a href="#about" className="discover-link">Discover our school <span><ArrowDown size={14} /></span></a></div><div className="hero-social-proof"><div className="mini-avatars"><span>R</span><span>M</span><span>A</span><span>S</span></div><div><strong>A connected learning community</strong><span>Growing brighter, together.</span></div></div></div><div className="hero-image-wrap"><img className="hero-image" src="https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1400&q=85" alt="Students learning together in a bright classroom" /><div className="image-shade" /><div className="hero-image-note"><span className="note-sun">✳</span><span><strong>Room to be you.</strong><small>Space to become anything.</small></span></div><div className="hero-image-caption"><span className="caption-dot" /> A place to belong</div><div className="hero-index">01 <span /> 04</div></div><div className="hero-decoration">{schoolName.slice(0, 1).toUpperCase()}</div></section>
         <div className="trust-strip"><span>Learning with purpose since 1998</span><div><strong>26</strong><small>years of<br />inspiring learners</small></div><div><strong>18:1</strong><small>student-to-teacher<br />care ratio</small></div><div><strong>94%</strong><small>families would<br />recommend us</small></div></div>
         <section className="intro-section" id="about"><div className="intro-image"><img src="https://images.unsplash.com/photo-1503676260728-1c00da094a0b?auto=format&fit=crop&w=1000&q=85" alt="A student enjoying a creative classroom activity" /><span className="image-label">Learning looks good on you <Sparkles size={13} /></span></div><div className="intro-copy"><p className="eyebrow">A LITTLE ABOUT US</p><h2>School should open doors.<br /><em>And minds.</em></h2><p>We're a close-knit school with a big-hearted approach to learning. Here, strong foundations meet hands-on discovery, and good questions matter just as much as the right answers.</p><p>From the first hello to the final school bell, we make space for every learner to feel seen, try something new, and grow into who they're becoming.</p><a className="underlined-link" href="#learning">Get to know our school <ArrowRight size={15} /></a></div></section>
         <section className="learning-section" id="learning"><div className="section-heading"><div><p className="eyebrow">MORE THAN A CLASSROOM</p><h2>Learning that goes <em>places.</em></h2></div><p>Good learning isn't one-size-fits-all. We give every student the tools and confidence to find their own way.</p></div><div className="learning-cards"><article className="learning-card card-green"><span className="learning-number">01 / THINK</span><BookOpen size={24} /><h3>Curiosity comes first.</h3><p>Strong academics, brought to life through questions, projects, and a little bit of wonder.</p><a href="#campus">Explore academics <ArrowUpRight size={14} /></a></article><article className="learning-card card-peach"><span className="learning-number">02 / BELONG</span><Users size={24} /><h3>Room for every voice.</h3><p>A kind, inclusive community where students are encouraged to show up as themselves.</p><a href="#campus">Meet our community <ArrowUpRight size={14} /></a></article><article className="learning-card card-blue"><span className="learning-number">03 / BECOME</span><Sparkles size={24} /><h3>Ready for what's next.</h3><p>Creativity, confidence, and the courage to make a positive difference in the world.</p><a href="#campus">See student life <ArrowUpRight size={14} /></a></article></div></section>
         <section className="campus-section" id="campus"><div className="campus-photo"><img src="https://images.unsplash.com/photo-1580582932707-520aed937b7b?auto=format&fit=crop&w=1400&q=85" alt="A welcoming school campus with open green spaces" /><span className="campus-stamp">COME<br />AS YOU<br />ARE <span>✳</span></span></div><div className="campus-copy"><p className="eyebrow">A PLACE TO GROW</p><h2>Good days start<br />with <em>feeling at home.</em></h2><p>Whether it's a quiet corner to read, a field to run wild on, or a friend to share lunch with, there's a place here that feels like yours.</p><a className="underlined-link" href="#news">Take a look around <ArrowRight size={15} /></a><div className="campus-quick-links"><button><span><Library size={17} /></span> Our library <ArrowUpRight size={14} /></button><button><span><Bus size={17} /></span> Getting here <ArrowUpRight size={14} /></button><button><span><CalendarDays size={17} /></span> School calendar <ArrowUpRight size={14} /></button></div></div></section>
-        <section className="news-section" id="news"><div className="section-heading"><div><p className="eyebrow">HAPPENING AT GREENFIELD</p><h2>Little moments.<br /><em>Big memories.</em></h2></div><a className="underlined-link" href="#news">All news & events <ArrowRight size={15} /></a></div><div className="news-grid"><article className="news-card"><img src="https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=700&q=80" alt="Students preparing for a school event" /><div className="news-meta"><span>UPCOMING EVENT</span><time>18 NOV 2024</time></div><h3>Term 1 examinations begin</h3><p>A thoughtful note for families about the upcoming assessment schedule.</p><a href="#news">Read the update <ArrowRight size={14} /></a></article><article className="news-card"><img src="https://images.unsplash.com/photo-1472162072942-cd5147eb3902?auto=format&fit=crop&w=700&q=80" alt="Family and school community gathering" /><div className="news-meta"><span>SCHOOL COMMUNITY</span><time>22 NOV 2024</time></div><h3>There's a seat for every family</h3><p>Join us for a warm conversation at our upcoming parent–teacher meetings.</p><a href="#news">Read the update <ArrowRight size={14} /></a></article><article className="news-card news-card-feature"><span className="feature-mark">✳</span><p className="eyebrow">A NOTE FROM OUR PRINCIPAL</p><h3>“The best thing we can give a child is the confidence to be curious.”</h3><span className="principal-sign">Mrs. Ananya Shah <small>Principal, Greenfield Academy</small></span><a href="#about">Read her welcome <ArrowRight size={14} /></a></article></div></section>
+        <section className="news-section" id="news"><div className="section-heading"><div><p className="eyebrow">HAPPENING AT {schoolName.toUpperCase()}</p><h2>Little moments.<br /><em>Big memories.</em></h2></div><a className="underlined-link" href="#news">All news & events <ArrowRight size={15} /></a></div><div className="news-grid"><article className="news-card"><img src="https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=700&q=80" alt="Students preparing for a school event" /><div className="news-meta"><span>UPCOMING EVENT</span><time>{activeSession || "CURRENT SESSION"}</time></div><h3>Term 1 examinations begin</h3><p>A thoughtful note for families about the upcoming assessment schedule.</p><a href="#news">Read the update <ArrowRight size={14} /></a></article><article className="news-card"><img src="https://images.unsplash.com/photo-1472162072942-cd5147eb3902?auto=format&fit=crop&w=700&q=80" alt="Family and school community gathering" /><div className="news-meta"><span>SCHOOL COMMUNITY</span><time>{activeSession || "CAMPUS NEWS"}</time></div><h3>There's a seat for every family</h3><p>Join us for a warm conversation at our upcoming parent–teacher meetings.</p><a href="#news">Read the update <ArrowRight size={14} /></a></article><article className="news-card news-card-feature"><span className="feature-mark">✳</span><p className="eyebrow">A NOTE FROM OUR PRINCIPAL</p><h3>“The best thing we can give a child is the confidence to be curious.”</h3><span className="principal-sign">{schoolName} <small>Principal's Office</small></span><a href="#about">Read welcome <ArrowRight size={14} /></a></article></div></section>
         <section className="admission-cta" id="admission"><div className="cta-decoration">✳</div><p className="eyebrow">YOUR NEXT CHAPTER STARTS HERE</p><h2>Come as you are.<br /><em>Grow into anything.</em></h2><p>We'd love to show you around. Tell us a little about your family and we'll be in touch.</p><button className="button button-light" onClick={onApply}>Enquire about admission <ArrowRight size={15} /></button><span className="cta-note">No pressure. Just a friendly hello.</span></section>
       </main>
-      <footer className="public-footer"><div className="footer-main"><div className="footer-about"><Brand inverse /><p>A school for curious minds and kind hearts. Come find your place at Greenfield.</p><span className="footer-address">12 Garden Lane, New Delhi 110001<br />+91 11 4567 8900 · hello@greenfield.edu.in</span></div><div className="footer-links"><div><strong>GET TO KNOW US</strong><a href="#about">Our school</a><a href="#learning">Learning</a><a href="#campus">Campus life</a><a href="#news">News & events</a></div><div><strong>HERE TO HELP</strong><a href="#admission">Admissions</a><button onClick={() => onRole("Student")}>Student portal</button><button onClick={() => onRole("Teacher")}>Teacher portal</button><button onClick={onDashboard}>School office</button></div><div><strong>COME SAY HELLO</strong><a href="mailto:hello@greenfield.edu.in">Send us a note</a><a href="#campus">Find our campus</a><button onClick={onDashboard}>Staff login <LogOut size={13} /></button></div></div></div><div className="footer-bottom"><span>© 2024 Greenfield Academy. Made with care.</span><span>Privacy · Accessibility · Terms</span><a href="#home">Back to top ↑</a></div></footer>
+      <footer className="public-footer"><div className="footer-main"><div className="footer-about"><Brand inverse schoolName={publicSetup?.school?.name || ""} logoUrl={schoolLogoUrl} /><p>A school for curious minds and kind hearts. Come find your place at {schoolName}.</p><span className="footer-address">{schoolAddress}<br />{schoolPhone} · {schoolEmail}</span></div><div className="footer-links"><div><strong>GET TO KNOW US</strong><a href="#about">Our school</a><a href="#learning">Learning</a><a href="#campus">Campus life</a><a href="#news">News & events</a></div><div><strong>HERE TO HELP</strong><a href="#admission">Admissions</a><button onClick={() => onRole("Student")}>Student portal</button><button onClick={() => onRole("Teacher")}>Teacher portal</button><button onClick={onDashboard}>School office</button></div><div><strong>COME SAY HELLO</strong><a href={`mailto:${schoolEmail}`}>Send us a note</a><a href="#campus">Find our campus</a><button onClick={onDashboard}>Staff login <LogOut size={13} /></button></div></div></div><div className="footer-bottom"><span>© {new Date().getFullYear()} {schoolName}. Made with care.</span><span>Privacy · Accessibility · Terms</span><a href="#home">Back to top ↑</a></div></footer>
     </div>
   );
 }
@@ -4563,12 +4654,13 @@ function TeacherAttendanceStatusView() {
   );
 }
 
-function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
+function PortalPage({ role, account, publicSetup, onLogin, onLogout, onAdmin, onWebsite }) {
   const [section, setSection] = useState("Dashboard");
   if (!account || account.role !== role) {
     return (
       <ErpLoginPage
         expectedRole={role}
+        publicSetup={publicSetup}
         onLogin={onLogin}
         onWebsite={onWebsite}
       />
@@ -4583,7 +4675,7 @@ function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
 
   return (
     <div className="portal-shell">
-      <header className="portal-header"><Brand /><div className="portal-header-actions"><button className="portal-link" onClick={onWebsite}>Public website <ArrowUpRight size={14} /></button><button className="portal-admin-link" onClick={onAdmin}>School office <ArrowRight size={14} /></button><button className="portal-admin-link" onClick={onLogout}>Sign out <LogOut size={14} /></button></div></header>
+      <header className="portal-header"><Brand schoolName={publicSetup?.school?.name || ""} logoUrl={publicSetup?.school?.logoUrl || ""} /><div className="portal-header-actions"><button className="portal-link" onClick={onWebsite}>Public website <ArrowUpRight size={14} /></button><button className="portal-admin-link" onClick={onAdmin}>School office <ArrowRight size={14} /></button><button className="portal-admin-link" onClick={onLogout}>Sign out <LogOut size={14} /></button></div></header>
       <div className="portal-body">
         <aside className="portal-sidebar"><p className="eyebrow">{isTeacher ? "TEACHER SPACE" : "STUDENT SPACE"}</p><div className="portal-person"><span className={`avatar ${isTeacher ? "avatar-peach" : "avatar-mint"}`}>{(account.displayName || account.username).slice(0, 2).toUpperCase()}</span><div><strong>{account.displayName}</strong><small>{accountClass}</small></div></div><nav>{links.map((link, index) => <button key={link} className={section === link ? "portal-nav-active" : ""} onClick={() => setSection(link)}>{index === 0 ? <LayoutDashboard size={16} /> : index === 1 ? <Clock3 size={16} /> : index === 2 ? <ClipboardCheck size={16} /> : index === 3 ? <MessageSquareText size={16} /> : index === 4 ? <GraduationCap size={16} /> : index === 5 ? <BookOpen size={16} /> : <CalendarDays size={16} />}{link}</button>)}</nav><div className="portal-sidebar-note"><ShieldCheck size={16} /><span>Signed in securely as {account.username}.</span></div></aside>
         <main className="portal-main"><div className="portal-main-top"><span>{isTeacher ? "TEACHER PORTAL" : "STUDENT PORTAL"} <ChevronRight size={13} /> {section}</span></div><div className="portal-content"><p className="eyebrow">{account.role.toUpperCase()} · AUTHENTICATED</p><h1>{pageTitle}</h1><p className="welcome-subtitle">{accountClass}</p>
@@ -4604,10 +4696,11 @@ function PortalPage({ role, account, onLogin, onLogout, onAdmin, onWebsite }) {
   );
 }
 
-function AdmissionModal({ onClose }) {
+function AdmissionModal({ publicSetup, onClose }) {
   const [form, setForm] = useState({ parentName: "", email: "", phone: "", studentName: "", grade: "" });
   const [status, setStatus] = useState("idle");
   const [error, setError] = useState("");
+  const configuredClasses = publicSetup?.classes || [];
 
   async function submit(event) {
     event.preventDefault();
@@ -4630,7 +4723,7 @@ function AdmissionModal({ onClose }) {
     }
   }
 
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="admission-modal" role="dialog" aria-modal="true" aria-labelledby="admission-title"><div className="modal-heading"><div><p className="eyebrow">WE'RE GLAD YOU'RE HERE</p><h2 id="admission-title">{status === "sent" ? "A lovely first step." : "Let's start a conversation."}</h2><p>{status === "sent" ? "Your enquiry is with our admissions team. We'll be in touch soon." : "Leave us a few details and our admissions team will get back to you."}</p></div><button className="icon-button" onClick={onClose} aria-label="Close admission form"><X size={19} /></button></div>{status === "sent" ? <div className="success-message"><span><Check size={22} /></span><strong>Enquiry sent successfully</strong><button className="button button-primary" onClick={onClose}>Done</button></div> : <form onSubmit={submit} className="admission-form"><label>Parent / guardian name<input required value={form.parentName} onChange={(event) => setForm({ ...form, parentName: event.target.value })} placeholder="Your full name" /></label><div className="form-two-col"><label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" /></label><label>Phone number<input required type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+91 98765 43210" /></label></div><div className="form-two-col"><label>Student's name<input required value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder="Student's full name" /></label><label>Grade applying for<select required value={form.grade} onChange={(event) => setForm({ ...form, grade: event.target.value })}><option value="">Select a grade</option>{["Kindergarten", "Grade 1", "Grade 2", "Grade 3", "Grade 4", "Grade 5", "Grade 6", "Grade 7", "Grade 8", "Grade 9"].map((grade) => <option key={grade}>{grade}</option>)}</select></label></div>{status === "error" && <div className="form-error" role="alert">{error}</div>}<button className="button button-primary modal-submit" disabled={status === "sending"}>{status === "sending" ? "Sending enquiry..." : <>Send my enquiry <ArrowRight size={15} /></>}</button><span className="privacy-note">Your details stay with our admissions team. No spam, ever.</span></form>}</section></div>;
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="admission-modal" role="dialog" aria-modal="true" aria-labelledby="admission-title"><div className="modal-heading"><div><p className="eyebrow">WE'RE GLAD YOU'RE HERE</p><h2 id="admission-title">{status === "sent" ? "A lovely first step." : "Let's start a conversation."}</h2><p>{status === "sent" ? "Your enquiry is with our admissions team. We'll be in touch soon." : "Leave us a few details and our admissions team will get back to you."}</p></div><button className="icon-button" onClick={onClose} aria-label="Close admission form"><X size={19} /></button></div>{status === "sent" ? <div className="success-message"><span><Check size={22} /></span><strong>Enquiry sent successfully</strong><button className="button button-primary" onClick={onClose}>Done</button></div> : <form onSubmit={submit} className="admission-form"><label>Parent / guardian name<input required value={form.parentName} onChange={(event) => setForm({ ...form, parentName: event.target.value })} placeholder="Your full name" /></label><div className="form-two-col"><label>Email address<input required type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="you@example.com" /></label><label>Phone number<input required type="tel" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="+91 98765 43210" /></label></div><div className="form-two-col"><label>Student's name<input required value={form.studentName} onChange={(event) => setForm({ ...form, studentName: event.target.value })} placeholder="Student's full name" /></label><label>Grade applying for{configuredClasses.length ? <select required value={form.grade} onChange={(event) => setForm({ ...form, grade: event.target.value })}><option value="">Select a class / grade</option>{configuredClasses.map((grade) => <option key={grade}>{grade}</option>)}</select> : <input required value={form.grade} onChange={(event) => setForm({ ...form, grade: event.target.value })} placeholder="Enter class / grade" />}</label></div>{status === "error" && <div className="form-error" role="alert">{error}</div>}<button className="button button-primary modal-submit" disabled={status === "sending"}>{status === "sending" ? "Sending enquiry..." : <>Send my enquiry <ArrowRight size={15} /></>}</button><span className="privacy-note">Your details stay with our admissions team. No spam, ever.</span></form>}</section></div>;
 }
 
 export default App;

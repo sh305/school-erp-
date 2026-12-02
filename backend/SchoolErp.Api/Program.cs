@@ -104,15 +104,26 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         "classes-sections",
         "setup-subjects-streams",
         "subjects",
+        "setup-working-days",
+        "setup-system-preferences",
+        "departments-designations",
+        "roles-permissions",
+        "fee-structures",
+        "hostel-house-master",
+        "transport-routes",
         "employees",
         "student-directory"
     };
     var matchingRecords = await records
         .Find(Builders<ErpRecord>.Filter.In(record => record.ModuleId, contextModuleIds))
-        .Limit(1000)
+        .Limit(2000)
         .ToListAsync(cancellationToken);
 
-    var profile = matchingRecords.FirstOrDefault(r => r.ModuleId == "setup-organization-profile");
+    var profile = matchingRecords
+        .Where(r => r.ModuleId == "setup-organization-profile")
+        .OrderByDescending(r => r.UpdatedAtUtc)
+        .FirstOrDefault();
+
     var branches = matchingRecords
         .Where(r => r.ModuleId == "setup-branch-master")
         .Select(r => new
@@ -123,20 +134,65 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
             principalName = ReadErpField(r, "principalName"),
             active = !string.Equals(ReadErpField(r, "branchStatus"), "false", StringComparison.OrdinalIgnoreCase)
         })
-        .Where(b => !string.IsNullOrWhiteSpace(b.code) || !string.IsNullOrWhiteSpace(b.name))
+        .Where(b => b.active && (!string.IsNullOrWhiteSpace(b.code) || !string.IsNullOrWhiteSpace(b.name)))
         .ToList();
 
-    var sessions = matchingRecords.Where(r => r.ModuleId == "setup-academic-session").ToList();
-    var activeSession = sessions.FirstOrDefault(r =>
+    var sessionRecords = matchingRecords
+        .Where(r => r.ModuleId == "setup-academic-session")
+        .OrderByDescending(r => string.Equals(ReadErpField(r, "activeSession"), "true", StringComparison.OrdinalIgnoreCase))
+        .ThenByDescending(r => r.UpdatedAtUtc)
+        .ToList();
+    var activeSessionRecord = sessionRecords.FirstOrDefault(r =>
             string.Equals(ReadErpField(r, "activeSession"), "true", StringComparison.OrdinalIgnoreCase))
-        ?? sessions.FirstOrDefault();
+        ?? sessionRecords.FirstOrDefault();
+    var sessionTitles = sessionRecords
+        .Select(r => ReadErpField(r, "sessionTitle") is { Length: > 0 } y ? y : r.Title)
+        .Where(s => !string.IsNullOrWhiteSpace(s))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
 
-    var classes = matchingRecords
+    var classRecords = matchingRecords
         .Where(r => r.ModuleId is "setup-classes-sections" or "classes-sections")
+        .OrderBy(r => int.TryParse(ReadErpField(r, "promotionOrder"), out var order) ? order : int.MaxValue)
+        .ThenBy(r => ReadErpField(r, "className") is { Length: > 0 } cn ? cn : ReadErpField(r, "grade"), StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var classes = classRecords
         .Select(r => ReadErpField(r, "className") is { Length: > 0 } c ? c : ReadErpField(r, "grade"))
         .Where(c => !string.IsNullOrWhiteSpace(c))
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
+
+    var allSections = new List<string>();
+    var classSections = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+    foreach (var rec in classRecords)
+    {
+        var className = ReadErpField(rec, "className") is { Length: > 0 } cn ? cn : ReadErpField(rec, "grade");
+        var rawSections = ReadErpField(rec, "sections") is { Length: > 0 } secs ? secs : ReadErpField(rec, "section");
+        if (string.IsNullOrWhiteSpace(rawSections)) continue;
+        var split = rawSections
+            .Split([',', '/', ';', '|'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(s => !string.IsNullOrWhiteSpace(s));
+        foreach (var sec in split)
+        {
+            if (!allSections.Contains(sec, StringComparer.OrdinalIgnoreCase))
+            {
+                allSections.Add(sec);
+            }
+            if (!string.IsNullOrWhiteSpace(className))
+            {
+                if (!classSections.TryGetValue(className, out var list))
+                {
+                    list = [];
+                    classSections[className] = list;
+                }
+                if (!list.Contains(sec, StringComparer.OrdinalIgnoreCase))
+                {
+                    list.Add(sec);
+                }
+            }
+        }
+    }
 
     var subjects = matchingRecords
         .Where(r => r.ModuleId is "setup-subjects-streams" or "subjects")
@@ -152,6 +208,75 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
 
+    var departments = matchingRecords
+        .Where(r => r.ModuleId == "departments-designations")
+        .Select(r => ReadErpField(r, "departmentName") is { Length: > 0 } d ? d : r.Title)
+        .Where(d => !string.IsNullOrWhiteSpace(d))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var designations = matchingRecords
+        .Where(r => r.ModuleId == "departments-designations")
+        .Select(r => ReadErpField(r, "designationName"))
+        .Where(d => !string.IsNullOrWhiteSpace(d))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var customRoles = matchingRecords
+        .Where(r => r.ModuleId == "roles-permissions")
+        .Select(r => ReadErpField(r, "roleName") is { Length: > 0 } rn ? rn : r.Title)
+        .Where(rn => !string.IsNullOrWhiteSpace(rn))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var feeHeads = matchingRecords
+        .Where(r => r.ModuleId == "fee-structures")
+        .Select(r => ReadErpField(r, "feeType") is { Length: > 0 } fh ? fh : r.Title)
+        .Where(fh => !string.IsNullOrWhiteSpace(fh))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var hostelHouses = matchingRecords
+        .Where(r => r.ModuleId == "hostel-house-master")
+        .Select(r => ReadErpField(r, "houseName") is { Length: > 0 } hh ? hh : r.Title)
+        .Where(hh => !string.IsNullOrWhiteSpace(hh))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var transportRoutes = matchingRecords
+        .Where(r => r.ModuleId == "transport-routes")
+        .Select(r => ReadErpField(r, "routeName") is { Length: > 0 } tr ? tr : r.Title)
+        .Where(tr => !string.IsNullOrWhiteSpace(tr))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    var prefsRecord = matchingRecords
+        .Where(r => r.ModuleId == "setup-system-preferences")
+        .OrderByDescending(r => r.UpdatedAtUtc)
+        .FirstOrDefault();
+
+    var holidays = matchingRecords
+        .Where(r => r.ModuleId == "setup-working-days")
+        .Select(r => new
+        {
+            name = ReadErpField(r, "holidayName") is { Length: > 0 } h ? h : r.Title,
+            from = ReadErpField(r, "holidayFrom"),
+            to = ReadErpField(r, "holidayTo"),
+            type = ReadErpField(r, "holidayType"),
+            weeklyOffDays = ReadErpField(r, "weeklyOffDays")
+        })
+        .ToList();
+
+    var weeklyOffRaw = prefsRecord is not null ? ReadErpField(prefsRecord, "weeklyOffDays") : "";
+    if (string.IsNullOrWhiteSpace(weeklyOffRaw))
+    {
+        weeklyOffRaw = string.Join(", ", holidays.Select(h => h.weeklyOffDays).Where(w => !string.IsNullOrWhiteSpace(w)));
+    }
+    var weeklyOffDays = weeklyOffRaw
+        .Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
     var studentCount = matchingRecords.Count(r => r.ModuleId == "student-directory");
     var pendingApprovalsCount = await HrmsService.CountActivePendingApprovalsAsync(database, cancellationToken);
 
@@ -163,25 +288,101 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
             email = profile is not null ? ReadErpField(profile, "headOfficeEmail") : "",
             phone = profile is not null ? ReadErpField(profile, "headOfficePhone") : "",
             address = profile is not null ? ReadErpField(profile, "headOfficeAddress") : "",
-            website = profile is not null ? ReadErpField(profile, "websiteUrl") : ""
+            website = profile is not null ? ReadErpField(profile, "websiteUrl") : "",
+            logoUrl = profile is not null ? ReadErpField(profile, "organizationLogo") : ""
         },
         branches,
-        activeSession = activeSession is not null ? (ReadErpField(activeSession, "sessionTitle") is { Length: > 0 } y ? y : activeSession.Title) : "",
+        sessions = sessionTitles,
+        activeSession = activeSessionRecord is not null ? (ReadErpField(activeSessionRecord, "sessionTitle") is { Length: > 0 } y ? y : activeSessionRecord.Title) : "",
         classes,
+        sections = allSections,
+        classSections,
         subjects,
         teachers,
+        departments,
+        designations,
+        roles = customRoles,
+        feeHeads,
+        hostelHouses,
+        transportRoutes,
+        holidays,
+        systemPreferences = new
+        {
+            language = prefsRecord is not null ? ReadErpField(prefsRecord, "systemLanguage") : "",
+            currency = prefsRecord is not null ? ReadErpField(prefsRecord, "currency") : "",
+            dateFormat = prefsRecord is not null ? ReadErpField(prefsRecord, "dateFormat") : "",
+            attendanceMode = prefsRecord is not null ? ReadErpField(prefsRecord, "attendanceMode") : "",
+            weeklyOffDays,
+            admissionPrefix = prefsRecord is not null ? ReadErpField(prefsRecord, "admissionPrefix") : "",
+            feeReceiptPrefix = prefsRecord is not null ? ReadErpField(prefsRecord, "feeReceiptPrefix") : ""
+        },
         pendingApprovalsCount,
         checklist = new
         {
             hasProfile = profile is not null,
             hasBranch = branches.Count > 0,
-            hasSession = sessions.Count > 0,
+            hasSession = sessionRecords.Count > 0,
             hasClasses = classes.Count > 0,
             hasStaff = teachers.Count > 0,
             hasStudents = studentCount > 0
         }
     });
 });
+
+app.MapGet("/api/public/school-setup", async (IMongoDatabase database, CancellationToken cancellationToken) =>
+{
+    var records = database.GetCollection<ErpRecord>("erpRecords");
+    var publicIds = new[]
+    {
+        "setup-organization-profile",
+        "setup-branch-master",
+        "setup-academic-session",
+        "setup-classes-sections",
+        "classes-sections"
+    };
+    var list = await records
+        .Find(Builders<ErpRecord>.Filter.In(r => r.ModuleId, publicIds))
+        .Limit(500)
+        .ToListAsync(cancellationToken);
+
+    var profile = list.Where(r => r.ModuleId == "setup-organization-profile")
+        .OrderByDescending(r => r.UpdatedAtUtc)
+        .FirstOrDefault();
+    var activeSessionRecord = list.Where(r => r.ModuleId == "setup-academic-session")
+        .OrderByDescending(r => string.Equals(ReadErpField(r, "activeSession"), "true", StringComparison.OrdinalIgnoreCase))
+        .ThenByDescending(r => r.UpdatedAtUtc)
+        .FirstOrDefault();
+    var classes = list.Where(r => r.ModuleId is "setup-classes-sections" or "classes-sections")
+        .OrderBy(r => int.TryParse(ReadErpField(r, "promotionOrder"), out var order) ? order : int.MaxValue)
+        .Select(r => ReadErpField(r, "className") is { Length: > 0 } c ? c : ReadErpField(r, "grade"))
+        .Where(c => !string.IsNullOrWhiteSpace(c))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+    var branches = list.Where(r => r.ModuleId == "setup-branch-master")
+        .Where(r => !string.Equals(ReadErpField(r, "branchStatus"), "false", StringComparison.OrdinalIgnoreCase))
+        .Select(r => ReadErpField(r, "branchName") is { Length: > 0 } n ? n : r.Title)
+        .Where(n => !string.IsNullOrWhiteSpace(n))
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToList();
+
+    return Results.Ok(new
+    {
+        school = new
+        {
+            name = profile is not null ? (ReadErpField(profile, "trustName") is { Length: > 0 } s ? s : profile.Title) : "",
+            email = profile is not null ? ReadErpField(profile, "headOfficeEmail") : "",
+            phone = profile is not null ? ReadErpField(profile, "headOfficePhone") : "",
+            address = profile is not null ? ReadErpField(profile, "headOfficeAddress") : "",
+            website = profile is not null ? ReadErpField(profile, "websiteUrl") : "",
+            logoUrl = profile is not null ? ReadErpField(profile, "organizationLogo") : ""
+        },
+        activeSession = activeSessionRecord is not null
+            ? (ReadErpField(activeSessionRecord, "sessionTitle") is { Length: > 0 } y ? y : activeSessionRecord.Title)
+            : "",
+        classes,
+        branches
+    });
+}).AllowAnonymous();
 app.MapGet("/api/erp/module-dashboard/{moduleId}", async (
     string moduleId,
     HttpContext httpContext,

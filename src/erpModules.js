@@ -1,9 +1,27 @@
+const setupDrivenFields = new Set([
+  "grade",
+  "section",
+  "subject",
+  "academicYear",
+  "teacher",
+  "classTeacher",
+  "employeeName",
+  "manager",
+  "branch",
+  "defaultBranch",
+  "allowedBranches",
+  "applicableBranch",
+  "department",
+  "designation",
+  "houseName",
+  "hostelName",
+  "routeName",
+  "roleName",
+]);
+
 const searchableOptions = {
-  grade: ["Pre-primary", ...Array.from({ length: 12 }, (_, index) => `Grade ${index + 1}`)],
-  section: ["A", "B", "C", "D", "E"],
   status: ["Active", "Inactive", "Pending", "Approved", "Rejected", "Completed"],
   attendanceStatus: ["Present", "Absent", "Late", "Excused"],
-  subject: ["Mathematics", "Science", "English", "Hindi", "Social studies", "Computer science", "Art"],
   department: ["Administration", "Academics", "Accounts", "Library", "Transport", "Hostel", "Support Staff"],
   designation: ["Teacher", "Principal", "Coordinator", "Accountant", "Librarian", "Clerk", "Driver", "Warden"],
   role: ["Super Admin", "Branch Principal", "Accountant", "Class Teacher", "Teacher", "Librarian", "Receptionist"],
@@ -12,7 +30,6 @@ const searchableOptions = {
   day: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
   paymentMethod: ["Cash", "UPI / Online", "Bank transfer", "Card", "Cheque"],
   audience: ["All", "Students", "Parents", "Teachers", "Staff"],
-  academicYear: ["2024-25", "2025-26", "2026-27"],
   term: ["Term 1", "Term 2", "Final Term"],
   difficulty: ["Easy", "Medium", "Hard"],
   board: ["CBSE", "ICSE", "State Board", "IB", "Cambridge"],
@@ -35,15 +52,17 @@ const searchableOptions = {
 };
 
 const field = (name, label, type = "text", required = false, extra = {}) => {
+  const isSetupDriven = setupDrivenFields.has(name);
   const options = extra.options ?? searchableOptions[name] ?? (
     label.toLowerCase().includes("attendance status") ? searchableOptions.attendanceStatus : undefined
   );
   return {
     name,
     label,
-    type: type === "toggle" || type === "file" || type === "textarea" ? type : options ? "autocomplete" : type,
+    type: type === "toggle" || type === "file" || type === "textarea" ? type : (options || isSetupDriven) ? "autocomplete" : type,
     required,
-    ...(options ? { options } : {}),
+    ...(isSetupDriven ? { setupDriven: true } : {}),
+    ...(options ? { options } : isSetupDriven ? { options: [] } : {}),
     ...extra,
   };
 };

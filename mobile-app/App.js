@@ -93,6 +93,40 @@ function getMobileScreenPermissions(myPermissions, role, menuId) {
   };
 }
 
+function buildMobileDynamicOptions(erpContext, currentGrade = "") {
+  if (!erpContext) return {};
+  const branchLabels = (erpContext.branches || []).map((branch) =>
+    branch.code ? `${branch.code} (${branch.name})` : branch.name,
+  );
+  const matchedSections = currentGrade && erpContext.classSections
+    ? Object.entries(erpContext.classSections).find(
+        ([cls]) => cls.toLowerCase() === currentGrade.trim().toLowerCase(),
+      )?.[1]
+    : null;
+  const options = {
+    branch: branchLabels,
+    defaultBranch: branchLabels,
+    allowedBranches: branchLabels,
+    applicableBranch: branchLabels.length ? ["All branches", ...branchLabels] : [],
+    grade: erpContext.classes || [],
+    section: matchedSections?.length ? matchedSections : (erpContext.sections || []),
+    subject: erpContext.subjects || [],
+    teacher: erpContext.teachers || [],
+    classTeacher: erpContext.teachers || [],
+    employeeName: erpContext.teachers || [],
+    manager: erpContext.teachers || [],
+    academicYear: erpContext.sessions || [],
+    houseName: erpContext.hostelHouses || [],
+    hostelName: erpContext.hostelHouses || [],
+    routeName: erpContext.transportRoutes || [],
+  };
+  if (erpContext.departments?.length) options.department = erpContext.departments;
+  if (erpContext.designations?.length) options.designation = erpContext.designations;
+  if (erpContext.roles?.length) options.roleName = erpContext.roles;
+  if (erpContext.feeHeads?.length) options.feeType = erpContext.feeHeads;
+  return options;
+}
+
 function canViewMobileMenu(myPermissions, role, menuId) {
   if (!menuId || menuId === "dashboard") return true;
   return getMobileScreenPermissions(myPermissions, role, menuId).canView;
@@ -125,13 +159,38 @@ function AppShell() {
   const [signedIn, setSignedIn] = useState(false);
   const [account, setAccount] = useState(null);
   const [myPermissions, setMyPermissions] = useState(null);
+  const [erpContext, setErpContext] = useState(null);
+  const [publicSetup, setPublicSetup] = useState(null);
   const [sessionError, setSessionError] = useState("");
   const [moduleId, setModuleId] = useState("lms");
   const [selectedPage, setSelectedPage] = useState(null);
   const [portalRole, setPortalRole] = useState("Student");
   const [publicPage, setPublicPage] = useState("About");
 
+  async function refreshPublicSetup() {
+    try {
+      setPublicSetup(await apiRequest("/api/public/school-setup"));
+    } catch {
+      // ignore if offline on launch
+    }
+  }
+
+  async function refreshErpContext() {
+    try {
+      const [ctx, perms] = await Promise.all([
+        apiRequest("/api/erp/context"),
+        apiRequest("/api/auth/my-permissions").catch(() => null),
+      ]);
+      setErpContext(ctx);
+      if (perms) setMyPermissions(perms);
+      refreshPublicSetup();
+    } catch {
+      // ignore
+    }
+  }
+
   useEffect(() => {
+    refreshPublicSetup();
     let active = true;
     async function restoreSession() {
       try {
@@ -139,13 +198,15 @@ function AppShell() {
         const token = await SecureStore.getItemAsync("school-erp-token");
         if (!token) return;
         setApiAccessToken(token);
-        const [user, perms] = await Promise.all([
+        const [user, perms, ctx] = await Promise.all([
           apiRequest("/api/auth/me"),
           apiRequest("/api/auth/my-permissions").catch(() => null),
+          apiRequest("/api/erp/context").catch(() => null),
         ]);
         if (active) {
           setAccount(user);
           setMyPermissions(perms);
+          if (ctx) setErpContext(ctx);
           setSignedIn(true);
         }
       } catch (error) {
@@ -168,9 +229,13 @@ function AppShell() {
     if (Platform.OS !== "web") {
       await SecureStore.setItemAsync("school-erp-token", session.accessToken);
     }
-    const perms = await apiRequest("/api/auth/my-permissions").catch(() => null);
+    const [perms, ctx] = await Promise.all([
+      apiRequest("/api/auth/my-permissions").catch(() => null),
+      apiRequest("/api/erp/context").catch(() => null),
+    ]);
     setAccount(session.user);
     setMyPermissions(perms);
+    if (ctx) setErpContext(ctx);
     setSignedIn(true);
     setSessionError("");
     if (destination === "admin") {
@@ -194,6 +259,7 @@ function AppShell() {
       setSignedIn(false);
       setAccount(null);
       setMyPermissions(null);
+      setErpContext(null);
       setSelectedPage(null);
       setTab("Home");
       setScreen("home");
@@ -222,6 +288,8 @@ function AppShell() {
     setScreen("module");
   }
 
+  const activeSchoolName = erpContext?.school?.name || publicSetup?.school?.name || "";
+  const activeSessionLabel = erpContext?.activeSession || publicSetup?.activeSession || "";
   const headerTitle = screen === "page"
     ? selectedLabel
     : screen === "module"
@@ -238,7 +306,7 @@ function AppShell() {
                 ? "Your account"
                     : screen === "public"
                       ? publicPage
-                : "Greenfield Academy";
+                : (activeSchoolName || "School ERP");
 
   return (
     <SafeAreaView style={styles.safeRoot} edges={["top"]}>
@@ -254,10 +322,12 @@ function AppShell() {
             <Text style={styles.headerBackText}>‹</Text>
           </Pressable>
         )}
-        <View style={styles.brandMark}><Text style={styles.brandMarkText}>G</Text></View>
+        <View style={styles.brandMark}><Text style={styles.brandMarkText}>{(activeSchoolName || "S").slice(0, 1).toUpperCase()}</Text></View>
         <View style={styles.headerCopy}>
           <Text style={styles.headerTitle} numberOfLines={1}>{headerTitle}</Text>
-          <Text style={styles.headerSubtitle} numberOfLines={1}>GREENFIELD · SCHOOL ERP</Text>
+          <Text style={styles.headerSubtitle} numberOfLines={1}>
+            {(activeSchoolName || "SCHOOL ERP").toUpperCase()} · {activeSessionLabel || "SCHOOL PORTAL"}
+          </Text>
         </View>
         {signedIn ? (
           <Pressable accessibilityRole="button" onPress={logout} style={styles.headerAction}>
@@ -277,6 +347,7 @@ function AppShell() {
       >
         {screen === "home" && (
           <HomeScreen
+            publicSetup={publicSetup}
             onERP={openModules}
             onAdmission={() => setScreen("admission")}
             onPortal={(role) => { setPortalRole(role); setScreen("portal"); }}
@@ -292,11 +363,12 @@ function AppShell() {
           />
         )}
         {screen === "modules" && (
-          <ModulePicker account={account} myPermissions={myPermissions} onSelect={enterModule} />
+          <ModulePicker account={account} erpContext={erpContext} myPermissions={myPermissions} onSelect={enterModule} />
         )}
         {screen === "module" && module && (
           <ModuleScreen
             module={module}
+            erpContext={erpContext}
             navigation={moduleNavigation}
             onOpenPage={(page) => { setSelectedPage(page); setScreen("page"); }}
           />
@@ -306,24 +378,27 @@ function AppShell() {
             module={module}
             page={selectedPage}
             account={account}
+            erpContext={erpContext}
             myPermissions={myPermissions}
+            onContextChanged={refreshErpContext}
             onBack={() => setScreen("module")}
           />
         )}
-        {screen === "profile" && <ProfileScreen account={account} onLogout={logout} />}
+        {screen === "profile" && <ProfileScreen account={account} erpContext={erpContext} onLogout={logout} />}
         {screen === "portal" && (
           <PortalScreen
             role={portalRole}
             account={account}
+            erpContext={erpContext}
             onLogin={(session, role) => completeLogin(session, role)}
             onBack={() => setScreen("home")}
           />
         )}
         {screen === "admission" && (
-          <AdmissionScreen onBack={() => setScreen("home")} />
+          <AdmissionScreen publicSetup={publicSetup} onBack={() => setScreen("home")} />
         )}
         {screen === "public" && (
-          <PublicPage title={publicPage} onBack={() => setScreen("home")} onAdmission={() => setScreen("admission")} />
+          <PublicPage title={publicPage} publicSetup={publicSetup} onBack={() => setScreen("home")} onAdmission={() => setScreen("admission")} />
         )}
       </KeyboardAvoidingView>
 
@@ -376,13 +451,14 @@ function PageScroll({ children, contentStyle }) {
   );
 }
 
-function HomeScreen({ onERP, onAdmission, onPortal, onPublic }) {
+function HomeScreen({ publicSetup, onERP, onAdmission, onPortal, onPublic }) {
+  const schoolName = publicSetup?.school?.name || "Our School";
   return (
     <PageScroll>
       <View style={styles.hero}>
         <Text style={styles.eyebrow}>A SCHOOL THAT FEELS LIKE HOME</Text>
         <Text style={styles.heroTitle}>Curious minds.{"\n"}<Text style={styles.heroAccent}>Kind hearts.</Text>{"\n"}Bright futures.</Text>
-        <Text style={styles.bodyText}>A caring school community where every learner is encouraged to explore, grow, and find their own way.</Text>
+        <Text style={styles.bodyText}>Welcome to {schoolName}. A caring school community where every learner is encouraged to explore, grow, and find their own way.</Text>
         <PrimaryButton label="Enquire about admission" onPress={onAdmission} />
         <View style={styles.heroStatRow}>
           <StatChip value="1,200+" label="learners" />
@@ -390,7 +466,7 @@ function HomeScreen({ onERP, onAdmission, onPortal, onPublic }) {
           <StatChip value="1998" label="established" />
         </View>
       </View>
-      <SectionHeading eyebrow="DISCOVER GREENFIELD" title="Explore our school" />
+      <SectionHeading eyebrow={`DISCOVER ${schoolName.toUpperCase()}`} title="Explore our school" />
       <ActionCard title="Our school" detail="Our story, values and community" glyph="G" onPress={() => onPublic("Our school")} />
       <ActionCard title="Learning" detail="Academics, curiosity and student growth" glyph="01" onPress={() => onPublic("Learning")} />
       <ActionCard title="Campus life" detail="Clubs, activities and student life" glyph="02" onPress={() => onPublic("Campus life")} />
@@ -411,13 +487,14 @@ function StatChip({ value, label }) {
   return <View style={styles.statChip}><Text style={styles.statValue}>{value}</Text><Text style={styles.statLabel}>{label}</Text></View>;
 }
 
-function PublicPage({ title, onBack, onAdmission }) {
+function PublicPage({ title, publicSetup, onBack, onAdmission }) {
+  const schoolName = publicSetup?.school?.name || "Our School";
   const content = {
     "Our school": {
       eyebrow: "A LITTLE ABOUT US",
       heading: "A close-knit school with a big-hearted approach.",
       paragraphs: [
-        "Greenfield Academy combines strong foundations with hands-on learning, kind relationships and a culture of curiosity.",
+        `${schoolName} combines strong foundations with hands-on learning, kind relationships and a culture of curiosity.`,
         "Every student is supported to feel seen, try something new and grow into their best self.",
       ],
     },
@@ -537,11 +614,13 @@ function LoginScreen({ onLogin, onBack, expectedRole = "Administrator", initialE
   );
 }
 
-function ModulePicker({ account, myPermissions, onSelect }) {
+function ModulePicker({ account, erpContext, myPermissions, onSelect }) {
   const visibleModules = erpModuleCards.filter((item) => !item.disabled && canAccessMobileModule(item.id, myPermissions, account?.role));
+  const schoolLabel = (erpContext?.school?.name || "SCHOOL ERP").toUpperCase();
+  const sessionLabel = erpContext?.activeSession || "COMPLETE SCHOOL SETUP";
   return (
     <PageScroll>
-      <Text style={styles.eyebrow}>GREENFIELD ERP · ADMIN WORKSPACE</Text>
+      <Text style={styles.eyebrow}>{schoolLabel} · {sessionLabel}</Text>
       <Text style={styles.pageTitle}>Your school, connected.</Text>
       <Text style={styles.bodyText}>Choose a module to open its tasks and records.</Text>
       <View style={styles.moduleGrid}>
@@ -578,10 +657,11 @@ const moduleGlyphs = {
   "user-management": "♙",
 };
 
-function ModuleScreen({ module, navigation, onOpenPage }) {
+function ModuleScreen({ module, erpContext, navigation, onOpenPage }) {
+  const schoolLabel = (erpContext?.school?.name || "SCHOOL ERP").toUpperCase();
   return (
     <PageScroll>
-      <Text style={styles.eyebrow}>GREENFIELD ERP · {module.label.toUpperCase()}</Text>
+      <Text style={styles.eyebrow}>{schoolLabel} · {module.label.toUpperCase()}</Text>
       <Text style={styles.pageTitle}>{module.label} workspace</Text>
       <Text style={styles.bodyText}>Live overview and module tools.</Text>
       <MobileModuleDashboard moduleId={module.id} onNavigatePage={onOpenPage} />
@@ -625,7 +705,7 @@ function MenuCard({ item, onPress }) {
   );
 }
 
-function MenuPage({ module, page, account, myPermissions, onBack }) {
+function MenuPage({ module, page, account, erpContext, myPermissions, onContextChanged, onBack }) {
   const perms = getMobileScreenPermissions(myPermissions, account?.role, page.id);
   if (!perms.canView) {
     return (
@@ -651,15 +731,15 @@ function MenuPage({ module, page, account, myPermissions, onBack }) {
     return <StaffCreateScreen mode="user" perms={perms} onBack={onBack} />;
   }
   if (page.id === "auto-timetable-generation") {
-    return <TimetableScreen perms={perms} onBack={onBack} />;
+    return <TimetableScreen perms={perms} erpContext={erpContext} onBack={onBack} />;
   }
   if (page.id === "recorded-lessons") {
-    return <RecordedLessonsScreen page={page} perms={perms} onBack={onBack} />;
+    return <RecordedLessonsScreen page={page} perms={perms} erpContext={erpContext} onBack={onBack} />;
   }
-  return <RecordManager module={page} parentModule={module} perms={perms} onBack={onBack} />;
+  return <RecordManager module={page} parentModule={module} erpContext={erpContext} onContextChanged={onContextChanged} perms={perms} onBack={onBack} />;
 }
 
-function RecordManager({ module, parentModule, perms, onBack }) {
+function RecordManager({ module, parentModule, erpContext, onContextChanged, perms, onBack }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -692,8 +772,12 @@ function RecordManager({ module, parentModule, perms, onBack }) {
       setError("View only: you do not have permission to create records.");
       return;
     }
+    const defaults = Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""]));
+    if (erpContext?.activeSession && Object.hasOwn(defaults, "academicYear")) {
+      defaults.academicYear = erpContext.activeSession;
+    }
     setEditing(null);
-    setValues(Object.fromEntries(module.fields.map((field) => [field.name, field.type === "toggle" ? "false" : ""])));
+    setValues(defaults);
     setError("");
     setNotice("");
     setFormOpen(true);
@@ -737,6 +821,7 @@ function RecordManager({ module, parentModule, perms, onBack }) {
       setFormOpen(false);
       setNotice(`${module.label} saved successfully.`);
       await loadRecords();
+      onContextChanged?.();
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -760,6 +845,7 @@ function RecordManager({ module, parentModule, perms, onBack }) {
             await apiRequest(`/api/erp/${module.id}/records/${recordId}`, { method: "DELETE" });
             setNotice(`${module.label} deleted.`);
             await loadRecords();
+            onContextChanged?.();
           } catch (requestError) {
             setError(requestError.message);
           }
@@ -768,6 +854,7 @@ function RecordManager({ module, parentModule, perms, onBack }) {
     ]);
   }
 
+  const mobileDynamicOptions = buildMobileDynamicOptions(erpContext, values.grade || values.className);
   const filtered = records.filter((record) =>
     `${record.title} ${Object.values(record.fields || {}).join(" ")}`.toLowerCase().includes(search.trim().toLowerCase()),
   );
@@ -790,6 +877,7 @@ function RecordManager({ module, parentModule, perms, onBack }) {
             <FormField
               key={field.name}
               field={field}
+              optionsOverride={Object.hasOwn(mobileDynamicOptions, field.name) ? mobileDynamicOptions[field.name] : undefined}
               value={values[field.name] ?? ""}
               onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
             />
@@ -837,7 +925,7 @@ function RecordManager({ module, parentModule, perms, onBack }) {
   );
 }
 
-function FormField({ field, value, onChange }) {
+function FormField({ field, optionsOverride, value, onChange }) {
   if (field.type === "toggle") {
     const enabled = value === "true";
     return (
@@ -847,6 +935,7 @@ function FormField({ field, value, onChange }) {
       </Pressable>
     );
   }
+  const effectiveOptions = optionsOverride !== undefined ? optionsOverride : field.options;
   const selected = field.multiple ? String(value).split(", ").filter(Boolean) : [];
   return (
     <View style={styles.fieldWrap}>
@@ -856,15 +945,15 @@ function FormField({ field, value, onChange }) {
         autoCapitalize={field.type === "email" ? "none" : "sentences"}
         keyboardType={field.type === "number" ? "decimal-pad" : field.type === "email" ? "email-address" : field.type === "tel" ? "phone-pad" : "default"}
         multiline={field.type === "multiline"}
-        placeholder={field.options ? "Choose an option or enter a value" : field.label}
+        placeholder={field.setupDriven && !effectiveOptions?.length ? "Configure in School Setup first (or type)" : effectiveOptions?.length ? "Choose an option below or type" : field.label}
         placeholderTextColor="#9aa69e"
         value={value}
         onChangeText={onChange}
         style={field.type === "multiline" ? [styles.input, styles.multilineInput] : styles.input}
       />
-      {field.options?.length ? (
+      {effectiveOptions?.length ? (
         <View style={styles.optionWrap}>
-          {field.options.map((option) => {
+          {effectiveOptions.map((option) => {
             const active = field.multiple ? selected.includes(option) : value === option;
             return (
               <Pressable
@@ -1220,8 +1309,10 @@ function AuditScreen({ moduleId, onBack }) {
   );
 }
 
-function TimetableScreen({ perms, onBack }) {
-  const [academicYear, setAcademicYear] = useState("2025-26");
+function TimetableScreen({ perms, erpContext, onBack }) {
+  const configuredSessions = erpContext?.sessions || [];
+  const defaultSession = erpContext?.activeSession || configuredSessions[0] || "";
+  const [academicYear, setAcademicYear] = useState(defaultSession);
   const [periodsPerDay, setPeriodsPerDay] = useState("5");
   const [periodLengthMinutes, setPeriodLengthMinutes] = useState("45");
   const [schoolStartTime, setSchoolStartTime] = useState("09:00");
@@ -1232,7 +1323,24 @@ function TimetableScreen({ perms, onBack }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  useEffect(() => {
+    if (!academicYear && defaultSession) setAcademicYear(defaultSession);
+  }, [defaultSession, academicYear]);
+
+  useEffect(() => {
+    const offDays = erpContext?.systemPreferences?.weeklyOffDays;
+    if (offDays?.length) {
+      const allWeekDays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+      const activeDays = allWeekDays.filter((day) => !offDays.some((off) => off.toLowerCase() === day.toLowerCase()));
+      if (activeDays.length) setSchoolDays(activeDays);
+    }
+  }, [erpContext?.systemPreferences?.weeklyOffDays]);
+
   async function loadTimetable() {
+    if (!academicYear) {
+      setTimetable(null);
+      return;
+    }
     setLoading(true);
     setError("");
     try {
@@ -1276,6 +1384,15 @@ function TimetableScreen({ perms, onBack }) {
       <Text style={styles.eyebrow}>LMS · TIMETABLE</Text>
       <Text style={styles.pageTitle}>Automatic timetable</Text>
       <FieldInput label="Academic year" value={academicYear} onChangeText={setAcademicYear} />
+      {configuredSessions.length > 0 && (
+        <View style={styles.optionWrap}>
+          {configuredSessions.map((session) => (
+            <Pressable key={session} onPress={() => setAcademicYear(session)} style={[styles.optionChip, academicYear === session && styles.optionChipActive]}>
+              <Text style={[styles.optionText, academicYear === session && styles.optionTextActive]}>{session}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       <View style={styles.fieldRow}>
         <FieldInput style={styles.fieldRowItem} label="Periods per day" value={periodsPerDay} onChangeText={setPeriodsPerDay} keyboardType="number-pad" />
         <FieldInput style={styles.fieldRowItem} label="Period length (min)" value={periodLengthMinutes} onChangeText={setPeriodLengthMinutes} keyboardType="number-pad" />
@@ -1302,7 +1419,7 @@ function TimetableScreen({ perms, onBack }) {
   );
 }
 
-function RecordedLessonsScreen({ page, perms, onBack, mode = "admin", account }) {
+function RecordedLessonsScreen({ page, perms, erpContext = null, onBack, mode = "admin", account }) {
   const cameraRef = useRef(null);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [micPermission, requestMicPermission] = useMicrophonePermissions();
@@ -1512,7 +1629,18 @@ function RecordedLessonsScreen({ page, perms, onBack, mode = "admin", account })
             </View>
           ) : (
             <>
-              {page.fields.map((field) => <FormField key={field.name} field={field} value={values[field.name] || ""} onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))} />)}
+              {page.fields.map((field) => {
+                const lessonDynamicOptions = buildMobileDynamicOptions(erpContext, values.grade);
+                return (
+                  <FormField
+                    key={field.name}
+                    field={field}
+                    optionsOverride={Object.hasOwn(lessonDynamicOptions, field.name) ? lessonDynamicOptions[field.name] : undefined}
+                    value={values[field.name] || ""}
+                    onChange={(value) => setValues((current) => ({ ...current, [field.name]: value }))}
+                  />
+                );
+              })}
               <View style={styles.buttonRow}>
                 <SecondaryButton label="Record with phone camera" onPress={openCameraRecorder} />
                 <SecondaryButton label={video?.name ? `Selected: ${video.name}` : "Choose video file"} onPress={chooseVideo} />
@@ -1635,14 +1763,15 @@ function StudentResourcesScreen({ moduleId, label, onBack }) {
   );
 }
 
-function ProfileScreen({ account, onLogout }) {
+function ProfileScreen({ account, erpContext, onLogout }) {
+  const schoolName = erpContext?.school?.name || "School ERP";
   return (
     <PageScroll>
       <Text style={styles.eyebrow}>ACCOUNT PROFILE</Text>
       <Text style={styles.pageTitle}>Hello, {account?.displayName || account?.username}.</Text>
       <View style={styles.profileCard}>
         <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>{(account?.displayName || account?.username || "U").slice(0, 2).toUpperCase()}</Text></View>
-        <View style={styles.profileCopy}><Text style={styles.cardTitle}>{account?.username}</Text><Text style={styles.cardDetail}>{account?.role} · Greenfield Academy</Text></View>
+        <View style={styles.profileCopy}><Text style={styles.cardTitle}>{account?.username}</Text><Text style={styles.cardDetail}>{account?.role} · {schoolName}</Text></View>
       </View>
       <NoticeCard title="Authenticated account" body="Your API session is protected and revocable. School administrators create accounts for staff and students." />
       <PrimaryButton label="Sign out" onPress={onLogout} />
@@ -1651,7 +1780,7 @@ function ProfileScreen({ account, onLogout }) {
   );
 }
 
-function PortalScreen({ role, account, onLogin, onLogout, onBack }) {
+function PortalScreen({ role, account, erpContext = null, onLogin, onLogout, onBack }) {
   const [section, setSection] = useState("Dashboard");
   const teacher = role === "Teacher";
   if (!account || account.role !== role) {
@@ -1693,12 +1822,12 @@ function PortalScreen({ role, account, onLogin, onLogout, onBack }) {
   if (teacher && section === "Mark attendance") return <TeacherAttendanceScreen onBack={goBack} />;
   if (teacher && section === "Show attendance status") return <TeacherAttendanceHistoryScreen onBack={goBack} />;
   if (teacher && section === "Upload lesson video") {
-    return <RecordedLessonsScreen page={getMobilePage("lms", "recorded-lessons")} onBack={goBack} mode="teacher" account={account} />;
+    return <RecordedLessonsScreen page={getMobilePage("lms", "recorded-lessons")} erpContext={erpContext} onBack={goBack} mode="teacher" account={account} />;
   }
   if (teacher && section === "Student doubts") return <DoubtScreen role="Teacher" onBack={goBack} />;
   if (teacher && section === "Apply for leave") return <LeaveApplicationScreen role="Teacher" onBack={goBack} />;
   if (teacher && pageForSection[section]) {
-    return <RecordManager module={getMobilePage("lms", pageForSection[section])} parentModule={{ label: "LMS" }} onBack={goBack} />;
+    return <RecordManager module={getMobilePage("lms", pageForSection[section])} parentModule={{ label: "LMS" }} erpContext={erpContext} onBack={goBack} />;
   }
   if (!teacher && section === "Learning videos") {
     return <RecordedLessonsScreen page={getMobilePage("lms", "recorded-lessons")} onBack={goBack} mode="student" />;
@@ -1725,11 +1854,13 @@ function PortalScreen({ role, account, onLogin, onLogout, onBack }) {
   );
 }
 
-function AdmissionScreen({ onBack }) {
+function AdmissionScreen({ publicSetup, onBack }) {
   const [values, setValues] = useState({ parentName: "", studentName: "", email: "", phone: "", grade: "" });
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const activeSession = publicSetup?.activeSession || "";
+  const configuredClasses = publicSetup?.classes || [];
 
   async function submit() {
     const required = ["parentName", "studentName", "email", "phone", "grade"];
@@ -1755,7 +1886,7 @@ function AdmissionScreen({ onBack }) {
   return (
     <PageScroll>
       <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  School home</Text></Pressable>
-      <Text style={styles.eyebrow}>ADMISSIONS · 2025–26</Text>
+      <Text style={styles.eyebrow}>{activeSession ? `ADMISSIONS · ${activeSession}` : "ADMISSIONS ENQUIRY"}</Text>
       <Text style={styles.pageTitle}>{sent ? "Thank you for reaching out." : "Start a friendly conversation."}</Text>
       {sent ? <View style={styles.infoCard}><Text style={styles.bodyText}>Your enquiry has been sent to the school. The admissions team will be in touch.</Text></View> : (
         <View style={styles.panel}>
@@ -1766,6 +1897,15 @@ function AdmissionScreen({ onBack }) {
             ["phone", "Phone number"],
             ["grade", "Grade applying for"],
           ].map(([key, label]) => <FieldInput key={key} label={label} value={values[key]} onChangeText={(text) => setValues((current) => ({ ...current, [key]: text }))} />)}
+          {configuredClasses.length > 0 && (
+            <View style={styles.optionWrap}>
+              {configuredClasses.map((cls) => (
+                <Pressable key={cls} onPress={() => setValues((current) => ({ ...current, grade: cls }))} style={[styles.optionChip, values.grade === cls && styles.optionChipActive]}>
+                  <Text style={[styles.optionText, values.grade === cls && styles.optionTextActive]}>{cls}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
           {!!error && <Text style={styles.errorText}>{error}</Text>}
           <PrimaryButton label={submitting ? "Sending…" : "Send enquiry"} disabled={submitting} onPress={submit} />
         </View>

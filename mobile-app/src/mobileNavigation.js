@@ -107,7 +107,7 @@ export function getMobileNavigation(moduleId) {
         page("user-branch-access", "Campus access", [
           field("userName", "Staff name", "text", true),
           field("accessMode", "Campus access", "text", false, { options: ["All campuses", "One campus", "Selected campuses"] }),
-          field("allowedBranches", "Allowed campuses", "text", false, { multiple: true, options: ["Main campus", "North campus", "South campus"] }),
+          field("allowedBranches", "Allowed campuses", "text", false, { multiple: true, setupDriven: true }),
         ]),
         pick(items, "security-audit-logs"),
       ]),
