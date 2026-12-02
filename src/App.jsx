@@ -390,7 +390,7 @@ function getScreenPermissions(myPermissions, role, menuId) {
     canEdit: allowedByDefault && !readOnlyStudent,
     canDelete: allowedByDefault && !readOnlyStudent,
     canExport: allowedByDefault && !readOnlyStudent,
-    canApprove: false,
+    canApprove: allowedByDefault && role === "Principal",
   };
 }
 

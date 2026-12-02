@@ -89,7 +89,7 @@ function getMobileScreenPermissions(myPermissions, role, menuId) {
     canEdit: allowed && !readOnlyStudent,
     canDelete: allowed && !readOnlyStudent,
     canExport: allowed && !readOnlyStudent,
-    canApprove: false,
+    canApprove: allowed && role === "Principal",
   };
 }
 
