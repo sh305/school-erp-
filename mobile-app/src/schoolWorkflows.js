@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Image,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
+  Share,
   Text,
   TextInput,
   View,
@@ -143,6 +145,101 @@ const MOBILE_GENDERS = ["Male", "Female", "Other"];
 
 const MOBILE_STAFF_ROLES = ["Principal", "Teacher", "Accountant", "Librarian", "Student", "HRMS", "LMS", "Transport"];
 
+function isPdfMimeOrName(mimeOrName = "") {
+  return mimeOrName === "application/pdf" || /\.pdf$/i.test(mimeOrName);
+}
+
+async function openOrShareDocument(fileId, setError) {
+  try {
+    const file = await FileSystem.downloadAsync(
+      `${API_BASE_URL}/api/hrms/profile-files/${fileId}`,
+      `${FileSystem.cacheDirectory}school-doc-${fileId}`,
+      { headers: { Authorization: `Bearer ${getApiAccessToken()}` } },
+    );
+    if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri);
+    else setError?.("This device does not support opening the downloaded document.");
+  } catch (requestError) {
+    setError?.(requestError.message);
+  }
+}
+
+function MobileImageModal({ preview, onClose, onOpenPdf }) {
+  return (
+    <Modal visible={Boolean(preview)} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.modalBackdrop} onPress={onClose}>
+        <Pressable style={styles.modalCard} onPress={() => {}}>
+          <View style={styles.modalHeaderRow}>
+            <Text style={styles.cardTitle} numberOfLines={1}>{preview?.title || "Document preview"}</Text>
+            <Pressable onPress={onClose}><Text style={styles.actionChipText}>Close</Text></Pressable>
+          </View>
+          {preview?.isPdf ? (
+            <View style={{ paddingVertical: 16, gap: 10 }}>
+              <Text style={styles.bodyText}>PDF document ready to view.</Text>
+              {preview.fileId ? <PrimaryButton label="Open / Share PDF" onPress={() => onOpenPdf?.(preview.fileId)} /> : null}
+            </View>
+          ) : preview?.uri ? (
+            <Image
+              source={preview.headers ? { uri: preview.uri, headers: preview.headers } : { uri: preview.uri }}
+              resizeMode="contain"
+              style={styles.modalFullImage}
+            />
+          ) : null}
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
+function MobilePasswordModal({ modal, onClose }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [modal?.accountId]);
+
+  async function copyOrSharePassword() {
+    if (!modal?.password) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(modal.password);
+        setCopied(true);
+        return;
+      } catch {
+        // Fallback to Share sheet
+      }
+    }
+    try {
+      await Share.share({ message: modal.password });
+    } catch {
+      // User can also long-press the selectable text box
+    }
+  }
+
+  return (
+    <Modal visible={Boolean(modal)} transparent animationType="fade" onRequestClose={onClose}>
+      <Pressable style={styles.modalBackdrop} onPress={onClose}>
+        <Pressable style={styles.modalCard} onPress={() => {}}>
+          <Text style={styles.cardTitle}>Password of {modal?.username}</Text>
+          <View style={styles.passwordBoxRow}>
+            <View style={styles.passwordValueBox}>
+              <Text selectable style={styles.passwordValueText}>{modal?.password}</Text>
+            </View>
+            <Pressable style={styles.actionChip} onPress={copyOrSharePassword}>
+              <Text style={styles.actionChipText}>{copied ? "Copied" : "Copy"}</Text>
+            </Pressable>
+          </View>
+          <Text style={styles.cardDetail}>
+            This view is recorded. The password is hidden again after {modal?.secondsLeft ?? 30} seconds.
+          </Text>
+          <View style={[styles.buttonRow, { justifyContent: "flex-end", marginTop: 12 }]}>
+            <Pressable onPress={onClose}><Text style={styles.actionChipText}>Close</Text></Pressable>
+          </View>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 function MobileProfileForm({
   values,
   setValues,
@@ -152,7 +249,14 @@ function MobileProfileForm({
   onPickPhotoFile,
   onOpenCamera,
   includeCredentials = false,
+  isEditing = false,
+  existingPhotoFileId = "",
+  existingIdProofFileId = "",
+  onPreviewMedia,
 }) {
+  const authHeaders = useMemo(() => ({ Authorization: `Bearer ${getApiAccessToken()}` }), []);
+  const localProofIsPdf = proof ? isPdfMimeOrName(proof.mimeType || proof.name) : false;
+
   return (
     <>
       <InputField label="Name" value={values.name} onChangeText={(text) => setValues((c) => ({ ...c, name: text }))} />
@@ -169,7 +273,13 @@ function MobileProfileForm({
       {includeCredentials && (
         <>
           <InputField label="Username (Login ID)" value={values.username} onChangeText={(text) => setValues((c) => ({ ...c, username: text }))} autoCapitalize="none" />
-          <InputField label="Password (12+ chars, letters & numbers)" value={values.password} onChangeText={(text) => setValues((c) => ({ ...c, password: text }))} secureTextEntry autoCapitalize="none" />
+          <InputField
+            label={isEditing ? "Password (leave blank to keep existing, or 12+ chars)" : "Password (12+ chars, letters & numbers)"}
+            value={values.password}
+            onChangeText={(text) => setValues((c) => ({ ...c, password: text }))}
+            secureTextEntry
+            autoCapitalize="none"
+          />
           <Text style={styles.inputLabel}>Role</Text>
           <View style={styles.optionWrap}>
             {MOBILE_STAFF_ROLES.map((r) => (
@@ -204,20 +314,69 @@ function MobileProfileForm({
       )}
       <View style={styles.buttonRow}>
         <SecondaryButton label={proof?.name ? `ID Proof: ${proof.name}` : "Upload ID Proof"} onPress={onPickProof} />
+      </View>
+      <Text style={styles.cardDetail}>{proof ? `ID Proof selected: ${proof.name}` : isEditing && existingIdProofFileId ? "Using existing ID proof (tap to replace)" : "ID Proof: image or PDF"}</Text>
+      {proof && !localProofIsPdf && proof.uri ? (
+        <Pressable
+          style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}
+          onPress={() => onPreviewMedia?.({ uri: proof.uri, title: proof.name || "Uploaded ID Proof", isPdf: false })}
+        >
+          <Image source={{ uri: proof.uri }} style={styles.thumbImage} />
+          <Text style={styles.thumbCaption}>Tap to view full image</Text>
+        </Pressable>
+      ) : !proof && isEditing && existingIdProofFileId ? (
+        <Pressable
+          style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}
+          onPress={() => onPreviewMedia?.({
+            uri: `${API_BASE_URL}/api/hrms/profile-files/${existingIdProofFileId}`,
+            headers: authHeaders,
+            fileId: existingIdProofFileId,
+            title: "Saved ID Proof",
+            isPdf: false,
+          })}
+        >
+          <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${existingIdProofFileId}`, headers: authHeaders }} style={styles.thumbImage} />
+          <Text style={styles.thumbCaption}>Tap to view full image</Text>
+        </Pressable>
+      ) : null}
+
+      <View style={[styles.buttonRow, { marginTop: 10 }]}>
         <SecondaryButton label={photoAsset ? "Change pic (gallery)" : "Upload Pic"} onPress={onPickPhotoFile} />
         <SecondaryButton label="Take pic (camera)" onPress={onOpenCamera} />
       </View>
-      {photoAsset?.uri ? <Image source={{ uri: photoAsset.uri }} style={styles.profilePhotoPreview} /> : null}
-      <Text style={styles.cardDetail}>{proof ? `ID Proof selected: ${proof.name}` : "ID Proof: image or PDF"}</Text>
+      <Text style={styles.cardDetail}>{photoAsset?.name ? `Photo selected: ${photoAsset.name}` : isEditing && existingPhotoFileId ? "Using existing photo (tap to replace)" : "Photo: JPEG or PNG"}</Text>
+      {photoAsset?.uri ? (
+        <Pressable
+          style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}
+          onPress={() => onPreviewMedia?.({ uri: photoAsset.uri, title: photoAsset.name || "Uploaded Photo", isPdf: false })}
+        >
+          <Image source={{ uri: photoAsset.uri }} style={styles.thumbImage} />
+          <Text style={styles.thumbCaption}>Tap to view full image</Text>
+        </Pressable>
+      ) : isEditing && existingPhotoFileId ? (
+        <Pressable
+          style={[styles.thumbCard, { alignSelf: "flex-start", marginTop: 6 }]}
+          onPress={() => onPreviewMedia?.({
+            uri: `${API_BASE_URL}/api/hrms/profile-files/${existingPhotoFileId}`,
+            headers: authHeaders,
+            title: "Saved Photo",
+            isPdf: false,
+          })}
+        >
+          <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${existingPhotoFileId}`, headers: authHeaders }} style={styles.thumbImage} />
+          <Text style={styles.thumbCaption}>Tap to view full image</Text>
+        </Pressable>
+      ) : null}
     </>
   );
 }
 
-function StaffCreateScreen({ onBack }) {
+export function StaffCreateScreen({ mode = "staff", onBack }) {
+  const isUserMode = mode === "user";
   const emptyValues = {
     username: "",
     password: "",
-    role: "Teacher",
+    role: isUserMode ? "" : "Teacher",
     grade: "",
     section: "",
     name: "",
@@ -230,14 +389,21 @@ function StaffCreateScreen({ onBack }) {
     idProofNumber: "",
   };
   const [values, setValues] = useState(emptyValues);
+  const [editingProfile, setEditingProfile] = useState(null);
   const [proof, setProof] = useState(null);
   const [photoAsset, setPhotoAsset] = useState(null);
   const [profiles, setProfiles] = useState([]);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(8);
+  const [previewModal, setPreviewModal] = useState(null);
+  const [passwordModal, setPasswordModal] = useState(null);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [permission, requestPermission] = useCameraPermissions();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const camera = useRef(null);
+  const authHeaders = useMemo(() => ({ Authorization: `Bearer ${getApiAccessToken()}` }), []);
 
   async function loadAll() {
     try {
@@ -247,7 +413,23 @@ function StaffCreateScreen({ onBack }) {
       // ignore
     }
   }
-  useEffect(() => { loadAll(); }, []);
+  useEffect(() => {
+    setValues(emptyValues);
+    setEditingProfile(null);
+    loadAll();
+  }, [mode]);
+
+  useEffect(() => {
+    if (!passwordModal) return undefined;
+    const timer = setInterval(() => {
+      setPasswordModal((current) => {
+        if (!current) return null;
+        if (current.secondsLeft <= 1) return null;
+        return { ...current, secondsLeft: current.secondsLeft - 1 };
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [Boolean(passwordModal)]);
 
   async function openCamera() {
     const result = permission?.granted ? permission : await requestPermission();
@@ -280,12 +462,69 @@ function StaffCreateScreen({ onBack }) {
     if (!result.canceled) setProof(result.assets[0]);
   }
 
-  async function createStaff() {
-    if (["username", "password", "role", "name", "fatherName", "motherName", "gender", "address", "email", "idProofType", "idProofNumber"].some((k) => !values[k].trim()) || !proof || !photoAsset) {
-      setError("Fill all fields including Username, Password, Role, ID proof, and pic.");
+  function startEdit(p) {
+    setEditingProfile(p);
+    setValues({
+      username: p.username || "",
+      password: "",
+      role: p.role || (isUserMode ? "" : "Teacher"),
+      grade: p.grade || "",
+      section: p.section || "",
+      name: p.name || "",
+      fatherName: p.fatherName || "",
+      motherName: p.motherName || "",
+      gender: p.gender || "",
+      address: p.address || "",
+      email: p.email || "",
+      idProofType: p.idProofType || "",
+      idProofNumber: p.idProofNumber || "",
+    });
+    setProof(null);
+    setPhotoAsset(null);
+    setError("");
+  }
+
+  async function toggleDeactivate(p) {
+    const nextDeactivated = !p.isDeactivated;
+    setError("");
+    try {
+      await apiRequest(`/api/auth/accounts/${encodeURIComponent(p.accountId)}/deactivate`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isDeactivated: nextDeactivated }),
+      });
+      await loadAll();
+      Alert.alert(
+        nextDeactivated ? "Account deactivated" : "Account activated",
+        nextDeactivated ? `@${p.username} is now blocked from signing in.` : `@${p.username} can sign in again.`,
+      );
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  async function revealPassword(p) {
+    setError("");
+    try {
+      const data = await apiRequest(`/api/auth/accounts/${encodeURIComponent(p.accountId)}/password`);
+      setPasswordModal({
+        accountId: p.accountId,
+        username: data.username || p.username || p.name,
+        password: data.password,
+        secondsLeft: 30,
+      });
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  async function submitProfile() {
+    const isEditing = Boolean(editingProfile);
+    if (["username", "role", "name", "fatherName", "motherName", "gender", "address", "email", "idProofType", "idProofNumber"].some((k) => !values[k].trim()) || (!isEditing && (!values.password.trim() || !proof || !photoAsset))) {
+      setError(isEditing ? "Fill all required profile fields." : "Fill all fields including Username, Password, Role, ID proof, and pic.");
       return;
     }
-    if (values.password.length < 12 || !/[a-zA-Z]/.test(values.password) || !/\d/.test(values.password)) {
+    if (values.password && (values.password.length < 12 || !/[a-zA-Z]/.test(values.password) || !/\d/.test(values.password))) {
       setError("Password must be at least 12 characters with letters and numbers.");
       return;
     }
@@ -298,14 +537,21 @@ function StaffCreateScreen({ onBack }) {
     try {
       const form = new FormData();
       Object.entries(values).forEach(([key, value]) => form.append(key, value.trim()));
-      form.append("photo", { uri: photoAsset.uri, name: photoAsset.name || "staff-photo.jpg", type: photoAsset.mimeType || "image/jpeg" });
-      form.append("idProof", { uri: proof.uri, name: proof.name || "staff-id-proof", type: proof.mimeType || "application/octet-stream" });
-      await apiRequest("/api/hrms/profiles/staff", { method: "POST", body: form });
+      if (photoAsset) form.append("photo", { uri: photoAsset.uri, name: photoAsset.name || "staff-photo.jpg", type: photoAsset.mimeType || "image/jpeg" });
+      if (proof) form.append("idProof", { uri: proof.uri, name: proof.name || "staff-id-proof", type: proof.mimeType || "application/octet-stream" });
+      if (isEditing) {
+        await apiRequest(`/api/hrms/profiles/staff/${encodeURIComponent(editingProfile.accountId)}`, { method: "PUT", body: form });
+        Alert.alert("Updated", `${values.name} updated successfully.`);
+      } else {
+        await apiRequest("/api/hrms/profiles/staff", { method: "POST", body: form });
+        Alert.alert("Created", "Sent to Principal for verification before login is enabled.");
+      }
+      setEditingProfile(null);
       setValues(emptyValues);
       setProof(null);
       setPhotoAsset(null);
+      setPage(1);
       await loadAll();
-      Alert.alert("Staff & user created", "Sent to Principal for verification before login is enabled.");
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -313,8 +559,19 @@ function StaffCreateScreen({ onBack }) {
     }
   }
 
+  const filtered = profiles.filter((p) =>
+    `${p.name} ${p.fatherName} ${p.username} ${p.role} ${p.email} ${p.idProofType} ${p.idProofNumber} ${p.status}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
   return (
-    <WorkflowPage title="Staff & teachers" subtitle="Create staff/user profile with login credentials and send to Principal for approval." onBack={onBack}>
+    <WorkflowPage
+      title={editingProfile ? (isUserMode ? "Update user" : "Update staff & teacher") : (isUserMode ? "Create user" : "Staff & teachers")}
+      subtitle={isUserMode ? "Create or manage user login profiles. Users log in only after Principal approval." : "Create staff/teacher profile with login credentials and send to Principal for approval."}
+      onBack={onBack}
+    >
       {cameraOpen ? (
         <View style={styles.cameraPanel}>
           <CameraView ref={camera} style={styles.profileCamera} facing="front" mode="picture" />
@@ -332,19 +589,83 @@ function StaffCreateScreen({ onBack }) {
             onPickPhotoFile={pickPhotoFile}
             onOpenCamera={openCamera}
             includeCredentials
+            isEditing={Boolean(editingProfile)}
+            existingPhotoFileId={editingProfile?.photoFileId || ""}
+            existingIdProofFileId={editingProfile?.idProofFileId || ""}
+            onPreviewMedia={setPreviewModal}
           />
           {!!error && <Text style={styles.errorText}>{error}</Text>}
-          <PrimaryButton label={saving ? "Creating…" : "Create staff & teacher"} disabled={saving} onPress={createStaff} />
-          <Text style={styles.sectionTitle}>Created staff & users ({profiles.length})</Text>
-          {profiles.map((p) => (
-            <RecordPanel
-              key={p.accountId}
-              title={`${p.name}${p.username ? ` (@${p.username} · ${p.role || "Teacher"})` : ""} · ${p.status === "Pending" ? "Waiting for approval" : p.status}`}
-              detail={`${p.gender || "—"} · ${p.email}${p.idProofType ? ` · ${p.idProofType}: ${p.idProofNumber}` : ""}`}
-            />
+          <PrimaryButton
+            label={saving ? (editingProfile ? "Updating…" : "Creating…") : editingProfile ? "Update" : (isUserMode ? "Create user" : "Create staff & teacher")}
+            disabled={saving}
+            onPress={submitProfile}
+          />
+          {editingProfile ? <SecondaryButton label="Cancel edit" onPress={() => { setEditingProfile(null); setValues(emptyValues); setProof(null); setPhotoAsset(null); }} /> : null}
+
+          <Text style={styles.sectionTitle}>{isUserMode ? `Created users (${filtered.length})` : `Staff & teachers (${filtered.length})`}</Text>
+          <TextInput
+            value={search}
+            onChangeText={(text) => { setSearch(text); setPage(1); }}
+            placeholder={isUserMode ? "Search users..." : "Search staff & teachers..."}
+            placeholderTextColor="#9aa69e"
+            style={styles.searchBox}
+          />
+          {paged.map((p) => (
+            <View key={p.accountId} style={styles.workflowCard}>
+              {p.isDeactivated ? <View style={styles.badgeDeactivated}><Text style={styles.badgeDeactivatedText}>Deactivated</Text></View> : null}
+              <Text style={styles.cardTitle}>{p.name} · {p.status === "Pending" ? "Waiting for approval" : p.status}</Text>
+              <Text style={styles.cardDetail}>Father Name: {p.fatherName || "—"}</Text>
+              <Text style={styles.cardDetail}>Login ID: {p.username ? `@${p.username}` : "—"} · Role: {p.role || "Teacher"}</Text>
+              <Text style={styles.cardDetail}>Gender: {p.gender || "—"} · Email: {p.email || "—"}</Text>
+              <Text style={styles.cardDetail}>ID Proof: {p.idProofType || "—"} · Number: {p.idProofNumber || "—"}</Text>
+              <View style={styles.thumbRow}>
+                {p.photoFileId ? (
+                  <Pressable
+                    style={styles.thumbCard}
+                    onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.photoFileId}`, headers: authHeaders, title: `${p.name} · User profile` })}
+                  >
+                    <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.photoFileId}`, headers: authHeaders }} style={styles.thumbImage} />
+                    <Text style={styles.thumbCaption}>Tap: Profile</Text>
+                  </Pressable>
+                ) : null}
+                {p.idProofFileId ? (
+                  <Pressable
+                    style={styles.thumbCard}
+                    onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.idProofFileId}`, headers: authHeaders, fileId: p.idProofFileId, title: `${p.name} · ${p.idProofType || "ID Proof"}` })}
+                  >
+                    <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${p.idProofFileId}`, headers: authHeaders }} style={styles.thumbImage} />
+                    <Text style={styles.thumbCaption}>Tap: ID Proof</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <View style={styles.actionChipRow}>
+                <Pressable style={styles.actionChip} onPress={() => startEdit(p)}>
+                  <Text style={styles.actionChipText}>✎ Edit</Text>
+                </Pressable>
+                {isUserMode ? (
+                  <Pressable style={p.isDeactivated ? styles.actionChip : styles.actionChipDanger} onPress={() => toggleDeactivate(p)}>
+                    <Text style={p.isDeactivated ? styles.actionChipText : styles.actionChipDangerText}>
+                      {p.isDeactivated ? "✓ Activate" : "⊘ Deactivate"}
+                    </Text>
+                  </Pressable>
+                ) : null}
+                <Pressable style={styles.actionChip} onPress={() => revealPassword(p)}>
+                  <Text style={styles.actionChipText}>👁 Show password</Text>
+                </Pressable>
+              </View>
+            </View>
           ))}
+          {filtered.length > pageSize ? (
+            <View style={styles.paginationBar}>
+              <SecondaryButton label="Previous" disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
+              <Text style={styles.pageLabel}>Page {currentPage} of {totalPages}</Text>
+              <SecondaryButton label="Next" disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
+            </View>
+          ) : null}
         </>
       )}
+      <MobileImageModal preview={previewModal} onClose={() => setPreviewModal(null)} onOpenPdf={(fid) => openOrShareDocument(fid, setError)} />
+      <MobilePasswordModal modal={passwordModal} onClose={() => setPasswordModal(null)} />
     </WorkflowPage>
   );
 }
@@ -1054,8 +1375,14 @@ function LatePolicyScreen({ onBack }) {
 
 function ProfileApprovalsScreen({ onBack }) {
   const [profiles, setProfiles] = useState([]);
+  const [notes, setNotes] = useState({});
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize] = useState(8);
+  const [previewModal, setPreviewModal] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const authHeaders = useMemo(() => ({ Authorization: `Bearer ${getApiAccessToken()}` }), []);
 
   async function loadProfiles() {
     setLoading(true);
@@ -1077,7 +1404,7 @@ function ProfileApprovalsScreen({ onBack }) {
       await apiRequest(`/api/hrms/profiles/${profile.accountId}/review`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision }),
+        body: JSON.stringify({ decision, note: notes[profile.accountId] || "" }),
       });
       await loadProfiles();
     } catch (requestError) {
@@ -1085,25 +1412,29 @@ function ProfileApprovalsScreen({ onBack }) {
     }
   }
 
-  async function openIdProof(fileId) {
-    try {
-      const file = await FileSystem.downloadAsync(
-        `${API_BASE_URL}/api/hrms/profile-files/${fileId}`,
-        `${FileSystem.cacheDirectory}teacher-id-${fileId}`,
-        { headers: { Authorization: `Bearer ${getApiAccessToken()}` } },
-      );
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(file.uri);
-      else setError("This device does not support opening the downloaded document.");
-    } catch (requestError) {
-      setError(requestError.message);
-    }
-  }
+  const filtered = profiles.filter((profile) =>
+    `${profile.name} ${profile.fatherName} ${profile.motherName} ${profile.username} ${profile.role} ${profile.email} ${profile.idProofType} ${profile.idProofNumber} ${profile.address}`
+      .toLowerCase()
+      .includes(search.trim().toLowerCase()),
+  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <WorkflowPage title="Verify teachers" subtitle={`${profiles.length} user${profiles.length === 1 ? "" : "s"} waiting for approval.`} onBack={onBack}>
       <InfoBanner title="Principal verification" body="Verify created user and teacher profiles below. Accounts can log in and mark attendance only after approval." />
+      <TextInput
+        value={search}
+        onChangeText={(text) => { setSearch(text); setPage(1); }}
+        placeholder="Search pending users..."
+        placeholderTextColor="#9aa69e"
+        style={styles.searchBox}
+      />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
-      {loading ? <Text style={styles.cardDetail}>Loading pending profiles…</Text> : profiles.length === 0 ? <EmptyPanel text="No users or teachers waiting for approval." /> : profiles.map((profile) => (
+      {loading ? <Text style={styles.cardDetail}>Loading pending profiles…</Text> : filtered.length === 0 ? (
+        <EmptyPanel text={profiles.length ? "No pending users match your search." : "No users or teachers waiting for approval."} />
+      ) : paged.map((profile) => (
         <View key={profile.accountId} style={styles.workflowCard}>
           <Text style={styles.cardTitle}>{profile.name} · {profile.status}</Text>
           {profile.username ? <Text style={styles.cardDetail}>Login: @{profile.username} · Role: {profile.role || "Teacher"}</Text> : null}
@@ -1111,21 +1442,43 @@ function ProfileApprovalsScreen({ onBack }) {
           <Text style={styles.cardDetail}>Father Name: {profile.fatherName} · Mother Name: {profile.motherName}</Text>
           <Text style={styles.cardDetail}>ID Proof: {profile.idProofType ? `${profile.idProofType} (${profile.idProofNumber})` : "Uploaded"}</Text>
           <Text style={styles.cardDetail}>Address: {profile.address}</Text>
-          {profile.photoFileId ? <Image
-            source={{
-              uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.photoFileId}`,
-              headers: { Authorization: `Bearer ${getApiAccessToken()}` },
-            }}
-            style={styles.profilePhotoPreview}
-          /> : null}
-          {profile.idProofFileId ? <SecondaryButton label="Open uploaded ID proof" onPress={() => openIdProof(profile.idProofFileId)} /> : null}
+          <View style={styles.thumbRow}>
+            {profile.photoFileId ? (
+              <Pressable
+                style={styles.thumbCard}
+                onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.photoFileId}`, headers: authHeaders, title: `${profile.name} · User profile` })}
+              >
+                <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.photoFileId}`, headers: authHeaders }} style={styles.thumbImage} />
+                <Text style={styles.thumbCaption}>Tap: Profile</Text>
+              </Pressable>
+            ) : null}
+            {profile.idProofFileId ? (
+              <Pressable
+                style={styles.thumbCard}
+                onPress={() => setPreviewModal({ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.idProofFileId}`, headers: authHeaders, fileId: profile.idProofFileId, title: `${profile.name} · ${profile.idProofType || "ID Proof"}` })}
+              >
+                <Image source={{ uri: `${API_BASE_URL}/api/hrms/profile-files/${profile.idProofFileId}`, headers: authHeaders }} style={styles.thumbImage} />
+                <Text style={styles.thumbCaption}>Tap: ID Proof</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          {profile.idProofFileId ? <SecondaryButton label="Open / share ID proof file" onPress={() => openOrShareDocument(profile.idProofFileId, setError)} /> : null}
+          <InputField label="Optional review note" value={notes[profile.accountId] || ""} onChangeText={(text) => setNotes((c) => ({ ...c, [profile.accountId]: text }))} />
           <View style={styles.buttonRow}>
             <PrimaryButton label="Verify & Approve" onPress={() => review(profile, "Approved")} />
             <SecondaryButton label="Reject" onPress={() => review(profile, "Rejected")} />
           </View>
         </View>
       ))}
+      {filtered.length > pageSize ? (
+        <View style={styles.paginationBar}>
+          <SecondaryButton label="Previous" disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
+          <Text style={styles.pageLabel}>Page {currentPage} of {totalPages}</Text>
+          <SecondaryButton label="Next" disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
+        </View>
+      ) : null}
       <SecondaryButton label="Refresh pending profiles" onPress={loadProfiles} />
+      <MobileImageModal preview={previewModal} onClose={() => setPreviewModal(null)} onOpenPdf={(fid) => openOrShareDocument(fid, setError)} />
     </WorkflowPage>
   );
 }

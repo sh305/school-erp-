@@ -24,6 +24,7 @@ import {
   HrmsScreen,
   LeaveApplicationScreen,
   MobileModuleDashboard,
+  StaffCreateScreen,
   TeacherAttendanceHistoryScreen,
   TeacherAttendanceScreen,
   TeacherProfileScreen,
@@ -610,7 +611,7 @@ function MenuPage({ module, page, onBack }) {
     return <RolePermissionsScreen onBack={onBack} />;
   }
   if (page.id === "user-accounts") {
-    return <AccountManagementScreen onBack={onBack} />;
+    return <StaffCreateScreen mode="user" onBack={onBack} />;
   }
   if (page.id === "auto-timetable-generation") {
     return <TimetableScreen onBack={onBack} />;
