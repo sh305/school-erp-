@@ -1065,6 +1065,7 @@ function ErpWorkspace({
 }) {
   const [active, setActive] = useState(initialScreenLabel || "Dashboard");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState({});
   const module = erpModuleCards.find((entry) => entry.id === moduleId);
   const navigation = filterErpNavigation(getErpNavigation(moduleId), myPermissions, account?.role);
@@ -1083,9 +1084,17 @@ function ErpWorkspace({
     setMenuOpen(false);
   }
 
+  function toggleSidebar() {
+    if (typeof window !== "undefined" && window.innerWidth <= 820) {
+      setMenuOpen((open) => !open);
+    } else {
+      setSidebarHidden((hidden) => !hidden);
+    }
+  }
+
   return (
     <div className="erp-layout">
-      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
+      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""} ${sidebarHidden ? "sidebar-hidden" : ""}`}>
         <div className="sidebar-top">
           <Brand schoolName={erpContext?.school?.name} />
           <button className="icon-button mobile-menu-close" onClick={() => setMenuOpen(false)} aria-label="Close menu"><X size={18} /></button>
@@ -1129,7 +1138,20 @@ function ErpWorkspace({
       {menuOpen && <button className="mobile-backdrop" onClick={() => setMenuOpen(false)} aria-label="Close navigation" />}
       <main className="main-panel">
         <header className="topbar">
-          <div className="breadcrumb"><button className="mobile-menu-open icon-button" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu size={20} /></button><span>{module?.label ?? "ERP"}</span><ChevronRight size={14} /><strong>{active === "Dashboard" ? "Overview" : active}</strong></div>
+          <div className="breadcrumb">
+            <button
+              type="button"
+              className="sidebar-toggle-btn icon-button"
+              onClick={toggleSidebar}
+              aria-label={sidebarHidden ? "Show navigation bar" : "Hide navigation bar"}
+              title={sidebarHidden ? "Show navigation bar" : "Hide navigation bar"}
+            >
+              <Menu size={19} />
+            </button>
+            <span>{module?.label ?? "ERP"}</span>
+            <ChevronRight size={14} />
+            <strong>{active === "Dashboard" ? "Overview" : active}</strong>
+          </div>
           <div className="top-actions">
             {isPrincipalOrAdmin && erpContext?.pendingApprovalsCount > 0 && (
               <button
@@ -2081,6 +2103,101 @@ async function openAuthenticatedProfileFile(fileId) {
   window.setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+function FilePreviewModal({ preview, onClose }) {
+  useEffect(() => {
+    if (!preview) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [preview, onClose]);
+
+  if (!preview) return null;
+  return (
+    <div
+      className="modal-backdrop image-preview-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={preview.title}
+      onClick={onClose}
+    >
+      <div className="image-preview-modal" onClick={(event) => event.stopPropagation()}>
+        <div className="image-preview-modal-head">
+          <div>
+            <p className="eyebrow">DOCUMENT / PHOTO PREVIEW</p>
+            <h3>{preview.title}</h3>
+          </div>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close preview"
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <div className="image-preview-modal-body">
+          {preview.isPdf ? (
+            <iframe src={preview.url} title={preview.title} className="pdf-preview-full" />
+          ) : (
+            <img src={preview.url} alt={preview.title} className="image-preview-full" />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AuthenticatedFilePreviewThumb({ fileId, alt, emptyLabel = "—", onOpenPreview }) {
+  const [src, setSrc] = useState("");
+  const [isPdf, setIsPdf] = useState(false);
+
+  useEffect(() => {
+    if (!fileId) {
+      setSrc("");
+      setIsPdf(false);
+      return undefined;
+    }
+    let active = true;
+    let objectUrl = "";
+    apiFetch(`/api/hrms/profile-files/${fileId}`)
+      .then((res) => (res.ok ? res.blob() : null))
+      .then((blob) => {
+        if (!active || !blob) return;
+        objectUrl = URL.createObjectURL(blob);
+        setIsPdf(blob.type === "application/pdf");
+        setSrc(objectUrl);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [fileId]);
+
+  if (!fileId || !src) {
+    return <span className="table-thumb-empty">{emptyLabel}</span>;
+  }
+
+  return (
+    <button
+      type="button"
+      className="upload-preview-thumb table-thumb-btn"
+      title="Click to view full image"
+      aria-label={`${alt} — Click to view full image`}
+      onClick={() => onOpenPreview?.({ url: src, title: alt, isPdf })}
+    >
+      {isPdf ? (
+        <span className="table-pdf-badge">PDF</span>
+      ) : (
+        <img src={src} alt={alt} />
+      )}
+      <span className="upload-preview-hover">Click to view full image</span>
+    </button>
+  );
+}
+
 const STAFF_ROLE_OPTIONS = ["Principal", "Teacher", "Accountant", "Librarian", "Student", "HRMS", "LMS", "Transport"];
 
 function TeacherProfileFormFields({
@@ -2121,15 +2238,6 @@ function TeacherProfileFormFields({
     setPhotoPreviewUrl(url);
     return () => URL.revokeObjectURL(url);
   }, [photoFile]);
-
-  useEffect(() => {
-    if (!previewModal) return undefined;
-    const onKeyDown = (event) => {
-      if (event.key === "Escape") setPreviewModal(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [previewModal]);
 
   return (
     <>
@@ -2297,8 +2405,8 @@ function TeacherProfileFormFields({
             <button
               type="button"
               className="upload-preview-thumb upload-preview-thumb-below"
-              title="Click to view the full photo"
-              aria-label={`Preview ${idProofFile?.name || "ID proof"} — Click to view the full photo`}
+              title="Click to view full image"
+              aria-label={`Preview ${idProofFile?.name || "ID proof"} — Click to view full image`}
               onClick={() => setPreviewModal({
                 url: idProofPreviewUrl,
                 title: idProofFile?.name || "Uploaded ID Proof",
@@ -2313,11 +2421,11 @@ function TeacherProfileFormFields({
               ) : (
                 <img src={idProofPreviewUrl} alt={idProofFile?.name || "Uploaded ID proof"} />
               )}
-              <span className="upload-preview-hover">Click to view the full photo</span>
+              <span className="upload-preview-hover">Click to view full image</span>
             </button>
           )}
         </div>
-        <div className="upload-pic-row">
+        <div className="upload-field-stack">
           <label className="setup-file-field">
             Upload Pic (Photo)
             <input
@@ -2332,9 +2440,9 @@ function TeacherProfileFormFields({
           {photoPreviewUrl && (
             <button
               type="button"
-              className="upload-preview-thumb upload-preview-thumb-side"
-              title="Click to view the full photo"
-              aria-label={`Preview ${photoFile?.name || "photo"} — Click to view the full photo`}
+              className="upload-preview-thumb upload-preview-thumb-below"
+              title="Click to view full image"
+              aria-label={`Preview ${photoFile?.name || "photo"} — Click to view full image`}
               onClick={() => setPreviewModal({
                 url: photoPreviewUrl,
                 title: photoFile?.name || "Uploaded Photo",
@@ -2342,45 +2450,13 @@ function TeacherProfileFormFields({
               })}
             >
               <img src={photoPreviewUrl} alt={photoFile?.name || "Uploaded photo"} />
-              <span className="upload-preview-hover">Click to view the full photo</span>
+              <span className="upload-preview-hover">Click to view full image</span>
             </button>
           )}
         </div>
       </div>
 
-      {previewModal && (
-        <div
-          className="modal-backdrop image-preview-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label={previewModal.title}
-          onClick={() => setPreviewModal(null)}
-        >
-          <div className="image-preview-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="image-preview-modal-head">
-              <div>
-                <p className="eyebrow">DOCUMENT / PHOTO PREVIEW</p>
-                <h3>{previewModal.title}</h3>
-              </div>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Close preview"
-                onClick={() => setPreviewModal(null)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="image-preview-modal-body">
-              {previewModal.isPdf ? (
-                <iframe src={previewModal.url} title={previewModal.title} className="pdf-preview-full" />
-              ) : (
-                <img src={previewModal.url} alt={previewModal.title} className="image-preview-full" />
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <FilePreviewModal preview={previewModal} onClose={() => setPreviewModal(null)} />
     </>
   );
 }
@@ -2411,6 +2487,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [tablePreviewModal, setTablePreviewModal] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -2576,28 +2653,46 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
         </div>
         <div className="table-scroll">
           <table>
-            <thead><tr><th>{isUserMode ? "USER" : "STAFF / TEACHER"}</th><th>LOGIN ID & ROLE</th><th>GENDER</th><th>EMAIL ID</th><th>ID PROOF</th><th>VERIFICATION</th></tr></thead>
+            <thead>
+              <tr>
+                <th>NAME</th>
+                <th>FATHER NAME</th>
+                <th>LOGIN ID</th>
+                <th>ROLE</th>
+                <th>GENDER</th>
+                <th>EMAIL ID</th>
+                <th>ID PROOF</th>
+                <th>ID PROOF NUMBER</th>
+                <th>USER PROFILE</th>
+                <th>USER ID PROOF</th>
+                <th>VERIFICATION</th>
+              </tr>
+            </thead>
             <tbody>
               {pagedProfiles.map((profile) => (
                 <tr key={profile.accountId}>
-                  <td>
-                    <div className="student-cell">
-                      <AuthenticatedProfileImage fileId={profile.photoFileId} alt={profile.name} />
-                      <div>
-                        <strong className="record-title">{profile.name}</strong>
-                        <small className="table-subtext">Father: {profile.fatherName}</small>
-                      </div>
-                    </div>
-                  </td>
-                  <td>
-                    <div>
-                      <strong>{profile.username ? `@${profile.username}` : "—"}</strong>
-                      <small className="table-subtext">{profile.role || "Teacher"}</small>
-                    </div>
-                  </td>
+                  <td><strong className="record-title">{profile.name}</strong></td>
+                  <td>{profile.fatherName || "—"}</td>
+                  <td><strong>{profile.username ? `@${profile.username}` : "—"}</strong></td>
+                  <td>{profile.role || "Teacher"}</td>
                   <td>{profile.gender || "—"}</td>
-                  <td>{profile.email}</td>
-                  <td>{profile.idProofType ? `${profile.idProofType}: ${profile.idProofNumber}` : "—"}</td>
+                  <td>{profile.email || "—"}</td>
+                  <td>{profile.idProofType || "—"}</td>
+                  <td>{profile.idProofNumber || "—"}</td>
+                  <td>
+                    <AuthenticatedFilePreviewThumb
+                      fileId={profile.photoFileId}
+                      alt={`${profile.name} · User profile`}
+                      onOpenPreview={setTablePreviewModal}
+                    />
+                  </td>
+                  <td>
+                    <AuthenticatedFilePreviewThumb
+                      fileId={profile.idProofFileId}
+                      alt={`${profile.name} · ${profile.idProofType || "ID Proof"}`}
+                      onOpenPreview={setTablePreviewModal}
+                    />
+                  </td>
                   <td>
                     <span className={`badge ${profile.status === "Approved" ? "badge-green" : "badge-amber"}`}>
                       <i />{profile.status === "Pending" ? "Waiting for approval" : profile.status}
@@ -2605,8 +2700,8 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
                   </td>
                 </tr>
               ))}
-              {!loading && !filteredProfiles.length && <tr><td className="empty-row" colSpan="6">{profiles.length ? "No records match your search." : "No staff or user profiles created yet."}</td></tr>}
-              {loading && <tr><td className="empty-row" colSpan="6">Loading profiles…</td></tr>}
+              {!loading && !filteredProfiles.length && <tr><td className="empty-row" colSpan="11">{profiles.length ? "No records match your search." : "No staff or user profiles created yet."}</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="11">Loading profiles…</td></tr>}
             </tbody>
           </table>
         </div>
@@ -2619,6 +2714,8 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
           </div>
         </div>
       </div>
+
+      <FilePreviewModal preview={tablePreviewModal} onClose={() => setTablePreviewModal(null)} />
     </>
   );
 }

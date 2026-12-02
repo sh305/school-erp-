@@ -22,7 +22,12 @@ button { cursor: pointer; }
 a { color: inherit; text-decoration: none; }
 
 .erp-layout { min-height: 100vh; display: flex; background: #f7f8f6; }
-.sidebar { width: 252px; flex: 0 0 252px; background: #fff; border-right: 1px solid #e9ede9; display: flex; flex-direction: column; padding: 23px 15px 13px; z-index: 20; }
+.sidebar { width: 252px; flex: 0 0 252px; background: #fff; border-right: 1px solid #e9ede9; display: flex; flex-direction: column; padding: 23px 15px 13px; z-index: 20; transition: width .2s ease, flex-basis .2s ease, padding .2s ease, opacity .18s ease; }
+@media (min-width: 821px) {
+  .sidebar.sidebar-hidden { width: 0; flex-basis: 0; padding: 0; border-right: 0; overflow: hidden; opacity: 0; pointer-events: none; }
+}
+.sidebar-toggle-btn { display: inline-grid; place-items: center; padding: 6px; border-radius: 6px; color: #55725f; }
+.sidebar-toggle-btn:hover { background: #edf3ee; color: #244e3b; }
 .sidebar-top { display: flex; align-items: center; padding: 0 11px 26px; }
 .brand { display: inline-flex; gap: 9px; align-items: center; color: var(--forest-dark); }
 .brand-mark { width: 28px; height: 28px; position: relative; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; transform: rotate(-8deg); }
@@ -866,17 +871,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .verify-note-input { width: 100%; padding: 9px 11px; border: 1px solid #d9e2dc; border-radius: 9px; font: inherit; font-size: 12px; color: #19342d; }
 .verify-card-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .upload-field-stack { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.upload-pic-row { grid-column: span 2; display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
-.upload-pic-row > .setup-file-field { flex: 1; min-width: 0; }
 .upload-preview-thumb { position: relative; padding: 0; overflow: hidden; border: 1px solid #d8e3da; border-radius: 8px; background: #f8faf8; cursor: pointer; transition: border-color .16s ease, box-shadow .16s ease; }
 .upload-preview-thumb:hover { border-color: #608667; box-shadow: 0 6px 18px #1f3b2e1f; }
 .upload-preview-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .upload-preview-thumb-below { width: 132px; height: 84px; }
-.upload-preview-thumb-side { width: 92px; height: 76px; flex: 0 0 auto; margin-top: 15px; }
+.table-thumb-btn { width: 52px; height: 38px; display: inline-grid; place-items: center; border-radius: 6px; vertical-align: middle; }
+.table-thumb-empty { color: #9ca79f; }
+.table-pdf-badge { font-size: 9px; font-weight: 700; color: #245746; }
 .upload-preview-pdf { position: relative; width: 100%; height: 100%; display: grid; place-items: center; background: #f3f7f4; color: #245746; font-size: 10px; font-weight: 700; }
 .upload-preview-pdf iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; opacity: 0.35; }
 .upload-preview-pdf span { position: relative; z-index: 1; padding: 3px 7px; border-radius: 999px; background: #ffffffeb; border: 1px solid #d5e2d8; }
-.upload-preview-hover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 6px; text-align: center; background: #142c24cc; color: #ffffff; font-size: 10px; font-weight: 600; line-height: 1.25; opacity: 0; transition: opacity .16s ease; }
+.upload-preview-hover { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 4px; text-align: center; background: #142c24cc; color: #ffffff; font-size: 9px; font-weight: 600; line-height: 1.2; opacity: 0; transition: opacity .16s ease; }
+.table-thumb-btn .upload-preview-hover { font-size: 7px; padding: 2px; }
 .upload-preview-thumb:hover .upload-preview-hover, .upload-preview-thumb:focus-visible .upload-preview-hover { opacity: 1; }
 .image-preview-backdrop { z-index: 90; }
 .image-preview-modal { width: min(92vw, 760px); max-height: 90vh; display: flex; flex-direction: column; overflow: hidden; border-radius: 14px; background: #ffffff; border: 1px solid #dce5de; box-shadow: 0 24px 64px #12281f55; }
@@ -889,5 +895,4 @@ tbody tr:last-child td { border-bottom: 0; }
 .table-page-size select { padding: 5px 8px; border: 1px solid #e4e9e3; border-radius: 5px; background: #ffffff; color: #43564a; font: 10px "DM Sans", sans-serif; outline: none; }
 @media (max-width: 820px) {
   .verify-cards-grid { grid-template-columns: 1fr; }
-  .upload-pic-row { grid-column: auto; flex-wrap: wrap; }
 }
