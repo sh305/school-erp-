@@ -871,7 +871,6 @@ function RolePermissionsScreen({ onBack }) {
   const [selectedUserId, setSelectedUserId] = useState("");
   const [userSearch, setUserSearch] = useState("");
   const [selectedModuleId, setSelectedModuleId] = useState("");
-  const [cloneFromUserId, setCloneFromUserId] = useState("");
   const [permissions, setPermissions] = useState({});
   const [dirty, setDirty] = useState(new Set());
   const [loading, setLoading] = useState(true);
@@ -914,19 +913,43 @@ function RolePermissionsScreen({ onBack }) {
   }
 
   useEffect(() => { loadData(); }, []);
+
+  const selectedUser = users.find((entry) => entry.id === selectedUserId) || null;
+
   useEffect(() => {
+    if (!selectedUser) {
+      setPermissions({});
+      setDirty(new Set());
+      return;
+    }
     const saved = {};
+    let hasSavedRecords = false;
     for (const record of records) {
-      if (!selectedUserId || record.fields?.userId !== selectedUserId) continue;
+      if (record.fields?.userId !== selectedUser.id) continue;
+      hasSavedRecords = true;
       saved[record.fields.permissionKey] = Object.fromEntries(
         actions.map(([key]) => [key, record.fields[key] === "true"]),
       );
     }
-    setPermissions(saved);
+    if (hasSavedRecords) {
+      setPermissions(saved);
+    } else {
+      const effectiveDefaults = {};
+      modules.forEach((mod) => {
+        mod.items.forEach((menu) => {
+          const resolved = getMobileScreenPermissions(null, selectedUser.role, menu.menuId);
+          if (actions.some(([key]) => resolved[key])) {
+            effectiveDefaults[menu.id] = Object.fromEntries(
+              actions.map(([key]) => [key, Boolean(resolved[key])]),
+            );
+          }
+        });
+      });
+      setPermissions(effectiveDefaults);
+    }
     setDirty(new Set());
-  }, [records, selectedUserId]);
+  }, [records, selectedUserId, users, modules]);
 
-  const selectedUser = users.find((entry) => entry.id === selectedUserId) || null;
   const filteredUsers = users.filter((entry) =>
     `${entry.displayName || ""} ${entry.username} ${entry.role}`.toLowerCase().includes(userSearch.trim().toLowerCase()),
   );
@@ -958,31 +981,21 @@ function RolePermissionsScreen({ onBack }) {
     setDirty((current) => new Set([...current, ...visibleMenus.map((menu) => menu.id)]));
   }
 
-  function copyUserPermissions(sourceUserId) {
-    const next = { ...permissions };
-    const source = {};
-    records.forEach((record) => {
-      if (record.fields?.userId === sourceUserId) {
-        source[record.fields.permissionKey] = record.fields;
-      }
-    });
-    visibleMenus.forEach((menu) => {
-      next[menu.id] = Object.fromEntries(actions.map(([action]) => [action, source[menu.id]?.[action] === "true"]));
-    });
-    setPermissions(next);
-    setDirty((current) => new Set([...current, ...visibleMenus.map((menu) => menu.id)]));
-    setCloneFromUserId("");
-    setNotice("");
-  }
-
   async function savePermissions() {
     if (!selectedUser) return;
     setSaving(true);
     setError("");
     setNotice("");
     const allMenus = modules.flatMap((mod) => mod.items.map((item) => ({ ...item, moduleId: mod.id, moduleName: mod.label })));
+    const hasSavedRecordsForUser = records.some((record) => record.fields?.userId === selectedUser.id);
+    const targetKeys = hasSavedRecordsForUser
+      ? [...dirty]
+      : Array.from(new Set([
+          ...dirty,
+          ...allMenus.filter((item) => actions.some(([key]) => permissions[item.id]?.[key])).map((item) => item.id),
+        ]));
     try {
-      for (const permissionKey of dirty) {
+      for (const permissionKey of targetKeys) {
         const menu = allMenus.find((item) => item.id === permissionKey);
         if (!menu) continue;
         const permission = permissions[permissionKey] || {};
@@ -1032,7 +1045,7 @@ function RolePermissionsScreen({ onBack }) {
       <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  User & Access Management</Text></Pressable>
       <Text style={styles.eyebrow}>USER & ACCESS · USER PERMISSIONS</Text>
       <Text style={styles.pageTitle}>Menu permissions</Text>
-      <NoticeCard title="Live user permissions" body="Only Principal-approved active users appear here. Checked menus and actions apply immediately when that user logs in." />
+      <NoticeCard title="Live user permissions" body="Only Principal-approved active users appear here. Selecting a user auto-loads their assigned permissions across menus." />
       {!!notice && <Text style={styles.successText}>{notice}</Text>}
       {!!error && <ErrorCard error={error} onRetry={loadData} />}
       <FieldInput label="Search approved user" value={userSearch} onChangeText={setUserSearch} />
@@ -1045,11 +1058,17 @@ function RolePermissionsScreen({ onBack }) {
             style={[styles.optionChip, selectedUserId === entry.id && styles.optionChipActive]}
           >
             <Text style={[styles.optionText, selectedUserId === entry.id && styles.optionTextActive]}>
-              {entry.displayName || entry.username} (@{entry.username}) · {entry.role}
+              {entry.displayName || entry.name || entry.username}
             </Text>
           </Pressable>
         ))}
       </View>
+      <FieldInput
+        label="Assigned role (read-only)"
+        value={selectedUser?.role || ""}
+        editable={false}
+        selectTextOnFocus={false}
+      />
       <Text style={styles.inputLabel}>Filter by module</Text>
       <View style={styles.optionWrap}>
         {modules.map((mod) => (
@@ -1062,21 +1081,8 @@ function RolePermissionsScreen({ onBack }) {
           </Pressable>
         ))}
       </View>
-      {users.length > 1 && (
-        <>
-          <Text style={styles.inputLabel}>Copy permissions from user (optional)</Text>
-          <View style={styles.optionWrap}>
-            {users.filter((entry) => entry.id !== selectedUserId).map((entry) => (
-              <Pressable key={entry.id} onPress={() => setCloneFromUserId(entry.id)} style={[styles.optionChip, cloneFromUserId === entry.id && styles.optionChipActive]}>
-                <Text style={[styles.optionText, cloneFromUserId === entry.id && styles.optionTextActive]}>{entry.displayName || entry.username} (@{entry.username})</Text>
-              </Pressable>
-            ))}
-          </View>
-        </>
-      )}
       <View style={styles.buttonRow}>
         <SecondaryButton label="Set module view-only" onPress={setViewOnly} />
-        <SecondaryButton label="Copy selected user" onPress={() => cloneFromUserId && copyUserPermissions(cloneFromUserId)} />
       </View>
       {loading ? <Text style={styles.bodyText}>Loading approved users and permissions…</Text> : visibleMenus.map((menu) => {
         const permission = permissions[menu.id] || {};
@@ -1745,7 +1751,7 @@ function AdmissionScreen({ onBack }) {
   );
 }
 
-function FieldInput({ label, value, onChangeText, keyboardType, secureTextEntry, style }) {
+function FieldInput({ label, value, onChangeText, keyboardType, secureTextEntry, editable = true, selectTextOnFocus = true, style }) {
   return (
     <View style={[styles.fieldWrap, style]}>
       <Text style={styles.inputLabel}>{label}</Text>
@@ -1753,11 +1759,13 @@ function FieldInput({ label, value, onChangeText, keyboardType, secureTextEntry,
         accessibilityLabel={label}
         keyboardType={keyboardType || "default"}
         secureTextEntry={secureTextEntry}
+        editable={editable}
+        selectTextOnFocus={selectTextOnFocus}
         placeholder={label}
         placeholderTextColor="#9aa69e"
         value={value}
         onChangeText={onChangeText}
-        style={styles.input}
+        style={[styles.input, !editable && { backgroundColor: "#f2f5f2", color: "#536b57" }]}
       />
     </View>
   );

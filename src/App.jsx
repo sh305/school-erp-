@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Autocomplete from "@mui/material/Autocomplete";
 import TextField from "@mui/material/TextField";
 import L from "leaflet";
@@ -1585,7 +1585,6 @@ function RolePermissionsPage() {
   const [dirtyMenuIds, setDirtyMenuIds] = useState(() => new Set());
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedModuleId, setSelectedModuleId] = useState("all");
-  const [cloneFromUserId, setCloneFromUserId] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1632,26 +1631,49 @@ function RolePermissionsPage() {
     loadData();
   }, []);
 
+  const selectedUser = users.find((entry) => entry.id === selectedUserId) ?? null;
+
   useEffect(() => {
+    if (!selectedUser) {
+      setPermissions({});
+      setDirtyMenuIds(new Set());
+      return;
+    }
     const saved = {};
+    let hasSavedRecords = false;
     for (const record of permissionRecords) {
-      if (!selectedUserId || record.fields.userId !== selectedUserId) continue;
+      if (record.fields.userId !== selectedUser.id) continue;
+      hasSavedRecords = true;
       saved[record.fields.permissionKey] = Object.fromEntries(
         actions.map(([key]) => [key, record.fields[key] === "true"]),
       );
     }
-    setPermissions(saved);
+    if (hasSavedRecords) {
+      setPermissions(saved);
+    } else {
+      const effectiveDefaults = {};
+      for (const group of modules) {
+        for (const menu of group.items) {
+          const resolved = getScreenPermissions(null, selectedUser.role, menu.menuId);
+          if (actions.some(([key]) => resolved[key])) {
+            effectiveDefaults[menu.id] = Object.fromEntries(
+              actions.map(([key]) => [key, Boolean(resolved[key])]),
+            );
+          }
+        }
+      }
+      setPermissions(effectiveDefaults);
+    }
     setDirtyMenuIds(new Set());
-  }, [permissionRecords, selectedUserId]);
+  }, [permissionRecords, selectedUserId, users]);
 
-  const selectedUser = users.find((entry) => entry.id === selectedUserId) ?? null;
   const moduleFilterOptions = [
     { id: "all", label: "All modules" },
     ...modules.map((entry) => ({ id: entry.id, label: entry.label })),
   ];
   const visibleModules = selectedModuleId === "all" ? modules : modules.filter((entry) => entry.id === selectedModuleId);
   const allVisibleMenuItems = visibleModules.flatMap((entry) => entry.items.map((menu) => ({ ...menu, moduleId: entry.id, moduleName: entry.label })));
-  const formatUserOption = (entry) => `${entry.displayName || entry.username} (@${entry.username}) · ${entry.role}`;
+  const formatUserNameOnly = (entry) => entry.displayName || entry.name || entry.username;
 
   function updatePermission(menuId, action, checked) {
     setPermissions((current) => {
@@ -1679,29 +1701,20 @@ function RolePermissionsPage() {
     setNotice("");
   }
 
-  function copyPermissions() {
-    if (!cloneFromUserId) return;
-    const copied = { ...permissions };
-    const sourcePermissions = {};
-    for (const record of permissionRecords) {
-      if (record.fields.userId !== cloneFromUserId) continue;
-      if (!allVisibleMenuItems.some((menu) => menu.id === record.fields.permissionKey)) continue;
-      sourcePermissions[record.fields.permissionKey] = Object.fromEntries(actions.map(([key]) => [key, record.fields[key] === "true"]));
-    }
-    for (const menu of allVisibleMenuItems) {
-      copied[menu.id] = sourcePermissions[menu.id] ?? Object.fromEntries(actions.map(([key]) => [key, false]));
-    }
-    setPermissions(copied);
-    setDirtyMenuIds(new Set(allVisibleMenuItems.map((menu) => menu.id)));
-    setNotice("");
-  }
-
   async function saveMatrix() {
     if (!selectedUser) return;
     setSaving(true);
     setError("");
     setNotice("");
-    const changes = [...dirtyMenuIds].map((permissionKey) => {
+    const hasSavedRecordsForUser = permissionRecords.some((record) => record.fields.userId === selectedUser.id);
+    const allMenus = modules.flatMap((entry) => entry.items.map((item) => ({ ...item, moduleId: entry.id, moduleName: entry.label })));
+    const targetKeys = hasSavedRecordsForUser
+      ? [...dirtyMenuIds]
+      : Array.from(new Set([
+          ...dirtyMenuIds,
+          ...allMenus.filter((entry) => actions.some(([key]) => permissions[entry.id]?.[key])).map((entry) => entry.id),
+        ]));
+    const changes = targetKeys.map((permissionKey) => {
       const current = permissions[permissionKey] ?? {};
       const existing = permissionRecords.find((record) =>
         record.fields.userId === selectedUser.id && record.fields.permissionKey === permissionKey,
@@ -1712,8 +1725,7 @@ function RolePermissionsPage() {
 
     try {
       const requests = changes.map(({ permissionKey, current, existing }) => {
-        const menu = allVisibleMenuItems.find((entry) => entry.id === permissionKey)
-          ?? modules.flatMap((entry) => entry.items.map((item) => ({ ...item, moduleId: entry.id, moduleName: entry.label }))).find((entry) => entry.id === permissionKey);
+        const menu = allMenus.find((entry) => entry.id === permissionKey);
         if (!menu) throw new Error(`Menu "${permissionKey}" could not be resolved.`);
         if (!actions.some(([key]) => current[key]) && existing) {
           return () => apiFetch(`/api/erp/role-menu-permissions/records/${existing.id}`, { method: "DELETE" }).then(readApiResponse);
@@ -1763,22 +1775,31 @@ function RolePermissionsPage() {
         <div><p className="eyebrow">USER & ACCESS MANAGEMENT · RBAC</p><h1>Role Menu Permissions</h1><p className="welcome-subtitle">Select any approved user and grant or restrict view, create, edit, delete, export, and approve permissions per menu.</p></div>
         <button className="button button-primary" onClick={saveMatrix} disabled={saving || loading || !selectedUser || !dirtyMenuIds.size}><Check size={15} />{saving ? "Saving matrix..." : "Save permission matrix"}</button>
       </div>
-      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Live user menu permissions active</strong><span>Only users approved by the Principal appear below. Permissions saved here control sidebar menus and ERP API actions when that user logs in.</span></div></div>
+      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Live user menu permissions active</strong><span>Only users approved by the Principal appear below. Selecting a user loads their saved or assigned role permissions across menus.</span></div></div>
       <section className="panel rbac-filter-panel">
         <label>
           Selected user
           <Autocomplete
             options={users}
             value={selectedUser}
-            getOptionLabel={formatUserOption}
+            getOptionLabel={formatUserNameOnly}
             isOptionEqualToValue={(option, value) => option.id === value.id}
             onChange={(_, nextUser) => {
               setSelectedUserId(nextUser?.id || "");
-              setCloneFromUserId((current) => (current === nextUser?.id ? "" : current));
               setNotice("");
             }}
             noOptionsText="No approved users found"
-            renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select approved user..." />}
+            renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select user name..." />}
+          />
+        </label>
+        <label>
+          Assigned role
+          <input
+            type="text"
+            value={selectedUser?.role || ""}
+            placeholder="Select a user to view role"
+            readOnly
+            disabled
           />
         </label>
         <label>
@@ -1793,19 +1814,6 @@ function RolePermissionsPage() {
             renderInput={(params) => <TextField {...params} size="small" placeholder="Filter by module" />}
           />
         </label>
-        <label>
-          Copy permissions from
-          <Autocomplete
-            options={users.filter((entry) => entry.id !== selectedUserId)}
-            value={users.find((entry) => entry.id === cloneFromUserId) ?? null}
-            getOptionLabel={formatUserOption}
-            isOptionEqualToValue={(option, value) => option.id === value.id}
-            onChange={(_, nextUser) => setCloneFromUserId(nextUser?.id || "")}
-            noOptionsText="No other approved users"
-            renderInput={(params) => <TextField {...params} size="small" placeholder="Select an existing user..." />}
-          />
-        </label>
-        <button className="button button-outline" onClick={copyPermissions} disabled={!cloneFromUserId || !selectedUser}>Copy matrix</button>
       </section>
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
