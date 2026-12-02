@@ -3000,6 +3000,10 @@ function StaffProfilesPage({ mode = "staff", activeBranch, onContextChanged }) {
 function VerifyTeachersPage({ onContextChanged }) {
   const [pending, setPending] = useState([]);
   const [notes, setNotes] = useState({});
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [previewModal, setPreviewModal] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
   const [error, setError] = useState("");
@@ -3042,6 +3046,29 @@ function VerifyTeachersPage({ onContextChanged }) {
     }
   }
 
+  const filteredPending = pending.filter((profile) => {
+    const query = search.trim().toLowerCase();
+    if (!query) return true;
+    return [
+      profile.name,
+      profile.fatherName,
+      profile.motherName,
+      profile.username,
+      profile.role,
+      profile.email,
+      profile.gender,
+      profile.idProofType,
+      profile.idProofNumber,
+      profile.address,
+    ].some((value) => (value || "").toLowerCase().includes(query));
+  });
+  const totalPages = Math.max(1, Math.ceil(filteredPending.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const startIndex = (currentPage - 1) * pageSize;
+  const pagedPending = filteredPending.slice(startIndex, startIndex + pageSize);
+  const startRow = filteredPending.length ? startIndex + 1 : 0;
+  const endRow = Math.min(startIndex + pagedPending.length, filteredPending.length);
+
   return (
     <>
       <div className="page-title-row">
@@ -3058,68 +3085,131 @@ function VerifyTeachersPage({ onContextChanged }) {
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
 
-      {loading ? (
-        <div className="panel timetable-empty">Loading pending verifications…</div>
-      ) : !pending.length ? (
-        <div className="panel timetable-empty"><strong>All caught up!</strong><span>No users are currently waiting for approval.</span></div>
-      ) : (
-        <section className="verify-cards-grid">
-          {pending.map((profile) => (
-            <article className="panel verify-card" key={profile.accountId}>
-              <div className="verify-card-top">
-                <AuthenticatedProfileImage fileId={profile.photoFileId} alt={profile.name} className="verify-photo-preview" />
-                <div className="verify-card-meta">
-                  <span className="badge badge-amber"><i />Waiting for approval</span>
-                  <h3>{profile.name}</h3>
-                  <small>{profile.username ? `@${profile.username} · ${profile.role || "Teacher"}` : profile.email}</small>
-                </div>
-              </div>
-              <div className="verify-details-list">
-                {profile.username && <div><span>Login ID & Role</span><strong>@{profile.username} · {profile.role || "Teacher"}</strong></div>}
-                <div><span>Email ID</span><strong>{profile.email}</strong></div>
-                <div><span>Father Name</span><strong>{profile.fatherName}</strong></div>
-                <div><span>Mother Name</span><strong>{profile.motherName}</strong></div>
-                <div><span>Gender</span><strong>{profile.gender || "—"}</strong></div>
-                <div><span>ID Proof</span><strong>{profile.idProofType ? `${profile.idProofType} · ${profile.idProofNumber}` : "Uploaded"}</strong></div>
-                <div className="verify-address-row"><span>Address</span><strong>{profile.address}</strong></div>
-              </div>
-              {profile.idProofFileId && (
-                <button
-                  type="button"
-                  className="button button-outline"
-                  onClick={() => openAuthenticatedProfileFile(profile.idProofFileId).catch((err) => setError(err.message))}
-                >
-                  <Download size={14} /> View uploaded ID proof
-                </button>
-              )}
+      <div className="panel table-panel">
+        <div className="table-toolbar">
+          <div className="table-tabs">
+            <button className="table-tab-active">Pending approvals <span>{filteredPending.length}</span></button>
+          </div>
+          <div className="table-actions">
+            <label className="search-field">
+              <Search size={15} />
               <input
-                className="verify-note-input"
-                placeholder="Optional note for user..."
-                value={notes[profile.accountId] || ""}
-                onChange={(event) => setNotes((current) => ({ ...current, [profile.accountId]: event.target.value }))}
+                placeholder="Search pending users..."
+                value={search}
+                onChange={(event) => { setSearch(event.target.value); setPage(1); }}
               />
-              <div className="verify-card-actions">
-                <button
-                  type="button"
-                  className="button button-outline"
-                  disabled={busyId === profile.accountId}
-                  onClick={() => review(profile, "Rejected")}
-                >
-                  Reject
-                </button>
-                <button
-                  type="button"
-                  className="button button-primary"
-                  disabled={busyId === profile.accountId}
-                  onClick={() => review(profile, "Approved")}
-                >
-                  <Check size={15} /> {busyId === profile.accountId ? "Saving..." : "Verify & approve"}
-                </button>
-              </div>
-            </article>
-          ))}
-        </section>
-      )}
+            </label>
+            <label className="table-page-size">
+              Rows
+              <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
+                <option value={5}>5</option>
+                <option value={10}>10</option>
+                <option value={20}>20</option>
+                <option value={50}>50</option>
+              </select>
+            </label>
+            <button type="button" className="filter-button" onClick={loadPending}><RefreshCw size={14} /> Refresh</button>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>NAME</th>
+                <th>FATHER NAME</th>
+                <th>MOTHER NAME</th>
+                <th>LOGIN ID</th>
+                <th>ROLE</th>
+                <th>GENDER</th>
+                <th>EMAIL ID</th>
+                <th>ID PROOF</th>
+                <th>ID PROOF NUMBER</th>
+                <th>ADDRESS</th>
+                <th>USER PROFILE</th>
+                <th>USER ID PROOF</th>
+                <th>NOTE</th>
+                <th>ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {pagedPending.map((profile) => (
+                <tr key={profile.accountId}>
+                  <td><strong className="record-title">{profile.name}</strong></td>
+                  <td>{profile.fatherName || "—"}</td>
+                  <td>{profile.motherName || "—"}</td>
+                  <td><strong>{profile.username ? `@${profile.username}` : "—"}</strong></td>
+                  <td>{profile.role || "Teacher"}</td>
+                  <td>{profile.gender || "—"}</td>
+                  <td>{profile.email || "—"}</td>
+                  <td>{profile.idProofType || "—"}</td>
+                  <td>{profile.idProofNumber || "—"}</td>
+                  <td className="verify-address-cell" title={profile.address || ""}>{profile.address || "—"}</td>
+                  <td>
+                    <AuthenticatedFilePreviewThumb
+                      fileId={profile.photoFileId}
+                      alt={`${profile.name} · User profile`}
+                      onOpenPreview={setPreviewModal}
+                    />
+                  </td>
+                  <td>
+                    <AuthenticatedFilePreviewThumb
+                      fileId={profile.idProofFileId}
+                      alt={`${profile.name} · ${profile.idProofType || "ID Proof"}`}
+                      onOpenPreview={setPreviewModal}
+                    />
+                  </td>
+                  <td>
+                    <input
+                      className="verify-table-note"
+                      placeholder="Optional note..."
+                      value={notes[profile.accountId] || ""}
+                      onChange={(event) => setNotes((current) => ({ ...current, [profile.accountId]: event.target.value }))}
+                    />
+                  </td>
+                  <td>
+                    <div className="verify-table-actions">
+                      <button
+                        type="button"
+                        className="button button-outline verify-row-btn"
+                        disabled={busyId === profile.accountId}
+                        onClick={() => review(profile, "Rejected")}
+                      >
+                        Reject
+                      </button>
+                      <button
+                        type="button"
+                        className="button button-primary verify-row-btn"
+                        disabled={busyId === profile.accountId}
+                        onClick={() => review(profile, "Approved")}
+                      >
+                        <Check size={13} /> {busyId === profile.accountId ? "Saving..." : "Approve"}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!loading && !filteredPending.length && (
+                <tr>
+                  <td className="empty-row" colSpan="14">
+                    {pending.length ? "No pending users match your search." : "All caught up! No users are currently waiting for approval."}
+                  </td>
+                </tr>
+              )}
+              {loading && <tr><td className="empty-row" colSpan="14">Loading pending verifications…</td></tr>}
+            </tbody>
+          </table>
+        </div>
+        <div className="table-pagination">
+          <span>Showing <strong>{startRow}–{endRow}</strong> of <strong>{filteredPending.length}</strong> records</span>
+          <div className="pagination-controls">
+            <button type="button" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
+            <span className="pagination-page-label">Page {currentPage} of {totalPages}</span>
+            <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</button>
+          </div>
+        </div>
+      </div>
+
+      <FilePreviewModal preview={previewModal} onClose={() => setPreviewModal(null)} />
     </>
   );
 }
