@@ -213,14 +213,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .module-insight button { border: 0; background: transparent; color: #748a74; }
 .erp-record-form { margin-bottom: 16px; }
 .erp-record-form .panel-heading { align-items: center; margin-bottom: 15px; }
-.erp-form-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
-.erp-form-grid label { display: flex; flex-direction: column; gap: 6px; color: #67766c; font-size: 9px; font-weight: 600; }
-.erp-form-grid label > input, .erp-form-grid label .password-input-wrap > input, .erp-form-grid label > textarea, .erp-form-grid label > select { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #e4e9e3; border-radius: 5px; background: white; color: #43564a; font: 10px "DM Sans", sans-serif; outline: none; }
+.erp-form-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px 12px; align-items: start; }
+.erp-form-grid .erp-form-row-2 { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 12px; align-items: start; }
+.erp-form-grid .erp-field-full { grid-column: 1 / -1; }
+.erp-form-grid label { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: #67766c; font-size: 9px; font-weight: 600; }
+.erp-form-grid label > input, .erp-form-grid label .password-input-wrap > input, .erp-form-grid label > textarea, .erp-form-grid label > select { width: 100%; min-width: 0; box-sizing: border-box; padding: 9px 10px; border: 1px solid #e4e9e3; border-radius: 5px; background: white; color: #43564a; font: 10px "DM Sans", sans-serif; outline: none; }
+.erp-form-grid label > input, .erp-form-grid label .password-input-wrap > input, .erp-form-grid label > select { height: 36px; }
+.erp-form-grid label > input:disabled { background: #f6f8f6; color: #96a29a; cursor: not-allowed; }
 .erp-form-grid label .password-input-wrap > input { padding-right: 40px; }
 .erp-form-grid label > textarea { min-height: 68px; resize: vertical; }
 .erp-form-grid label > input:focus, .erp-form-grid label .password-input-wrap > input:focus, .erp-form-grid label > textarea:focus, .erp-form-grid label > select:focus { border-color: #91aa91; box-shadow: 0 0 0 2px #e4eee3; background: white; }
 .erp-form-grid .MuiAutocomplete-root, .rbac-filter-panel .MuiAutocomplete-root { width: 100%; }
-.erp-form-grid .MuiOutlinedInput-root, .rbac-filter-panel .MuiOutlinedInput-root { min-height: 34px; padding: 0 8px; border-radius: 5px; background: white; color: #43564a; font: 10px "DM Sans", sans-serif; }
+.erp-form-grid .MuiOutlinedInput-root, .rbac-filter-panel .MuiOutlinedInput-root { min-height: 36px; padding: 0 8px; border-radius: 5px; background: white; color: #43564a; font: 10px "DM Sans", sans-serif; box-sizing: border-box; }
 .erp-form-grid .MuiOutlinedInput-notchedOutline, .rbac-filter-panel .MuiOutlinedInput-notchedOutline { border-color: #e4e9e3; }
 .erp-form-grid .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline, .rbac-filter-panel .MuiOutlinedInput-root:hover .MuiOutlinedInput-notchedOutline { border-color: #cbd6ca; }
 .erp-form-grid .MuiOutlinedInput-root.Mui-focused, .rbac-filter-panel .MuiOutlinedInput-root.Mui-focused { background: white; box-shadow: 0 0 0 2px #e4eee3; }
@@ -258,7 +262,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .setup-toggle-on { background: #608667; }
 .setup-toggle-on i { transform: translateX(15px); }
 .erp-form-grid .setup-toggle-field { flex-direction: row; align-items: center; justify-content: space-between; min-height: 36px; padding: 8px 10px; border: 1px solid #e8ece8; border-radius: 5px; }
-.setup-file-field > input { padding: 6px; font-size: 9px; }
+.setup-file-field > input { height: 36px; padding: 5px 8px; font-size: 9px; }
 .setup-file-field > input::file-selector-button { margin-right: 8px; padding: 5px 7px; border: 0; border-radius: 4px; background: #eff4ed; color: #617964; font: 9px "DM Sans", sans-serif; }
 .setup-file-field small { overflow: hidden; color: #929e96; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .setup-file-note { margin: 12px 0 0; color: #909b92; font-size: 9px; }
@@ -746,7 +750,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .footer-bottom > span:nth-child(2) { display: none; }
   .admission-modal { padding: 20px 17px; }
   .form-two-col { grid-template-columns: 1fr; }
-  .erp-form-grid { grid-template-columns: 1fr; }
+  .erp-form-grid, .erp-form-grid .erp-form-row-2 { grid-template-columns: 1fr; }
   .recorded-video-grid { grid-template-columns: 1fr; }
   .portal-header { padding: 0 16px; }
   .portal-header-actions { gap: 10px; }

@@ -2539,6 +2539,14 @@ function TeacherProfileFormFields({
     return () => URL.revokeObjectURL(url);
   }, [photoFile]);
 
+  const branchOptions = useMemo(() => [
+    { code: "ALL", label: "All branches (Head Office)" },
+    ...branches.map((b) => ({
+      code: b.code || b.name,
+      label: b.code ? `${b.code} · ${b.name}` : b.name,
+    })),
+  ], [branches]);
+
   return (
     <>
       <div className="erp-form-grid">
@@ -2569,27 +2577,27 @@ function TeacherProfileFormFields({
             placeholder="Enter mother's name"
           />
         </label>
-        <label>
-          Gender
-          <Autocomplete
-            options={["Male", "Female", "Other"]}
-            value={values.gender || null}
-            onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
-            renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
-          />
-        </label>
-        <label>
-          Email ID
-          <input
-            required
-            type="email"
-            value={values.email}
-            onChange={(event) => setValues((current) => ({ ...current, email: event.target.value }))}
-            placeholder="name@school.edu.in"
-          />
-        </label>
-        {includeCredentials && (
+        {includeCredentials ? (
           <>
+            <label>
+              Gender
+              <Autocomplete
+                options={["Male", "Female", "Other"]}
+                value={values.gender || null}
+                onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
+                renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
+              />
+            </label>
+            <label>
+              Email ID
+              <input
+                required
+                type="email"
+                value={values.email}
+                onChange={(event) => setValues((current) => ({ ...current, email: event.target.value }))}
+                placeholder="name@school.edu.in"
+              />
+            </label>
             <label>
               Username
               <input
@@ -2635,21 +2643,9 @@ function TeacherProfileFormFields({
             <label>
               Branch / Campus
               <Autocomplete
-                options={[
-                  { code: "ALL", label: "All branches (Head Office)" },
-                  ...branches.map((b) => ({
-                    code: b.code || b.name,
-                    label: b.code ? `${b.code} · ${b.name}` : b.name,
-                  })),
-                ]}
+                options={branchOptions}
                 disableClearable
-                value={[
-                  { code: "ALL", label: "All branches (Head Office)" },
-                  ...branches.map((b) => ({
-                    code: b.code || b.name,
-                    label: b.code ? `${b.code} · ${b.name}` : b.name,
-                  })),
-                ].find((opt) => opt.code === (values.branchCode || "ALL")) || { code: "ALL", label: "All branches (Head Office)" }}
+                value={branchOptions.find((opt) => opt.code === (values.branchCode || "ALL")) || branchOptions[0]}
                 getOptionLabel={(opt) => opt.label}
                 isOptionEqualToValue={(opt, val) => opt.code === val.code}
                 onChange={(_, nextOpt) => setValues((current) => ({ ...current, branchCode: nextOpt?.code || "ALL" }))}
@@ -2657,7 +2653,7 @@ function TeacherProfileFormFields({
               />
             </label>
             {values.role === "Student" && (
-              <>
+              <div className="erp-form-row-2">
                 <label>
                   Grade / Class
                   <input
@@ -2676,35 +2672,58 @@ function TeacherProfileFormFields({
                     placeholder="e.g. A"
                   />
                 </label>
-              </>
+              </div>
             )}
           </>
+        ) : (
+          <div className="erp-form-row-2">
+            <label>
+              Gender
+              <Autocomplete
+                options={["Male", "Female", "Other"]}
+                value={values.gender || null}
+                onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
+                renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
+              />
+            </label>
+            <label>
+              Email ID
+              <input
+                required
+                type="email"
+                value={values.email}
+                onChange={(event) => setValues((current) => ({ ...current, email: event.target.value }))}
+                placeholder="name@school.edu.in"
+              />
+            </label>
+          </div>
         )}
-        <label>
-          Select ID Proof
-          <Autocomplete
-            options={ID_PROOF_TYPES}
-            value={values.idProofType || null}
-            onChange={(_, nextValue) => setValues((current) => ({
-              ...current,
-              idProofType: nextValue || "",
-              idProofNumber: "",
-            }))}
-            renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select ID proof" />}
-          />
-        </label>
-        {values.idProofType && (
+        <div className="erp-form-row-2">
           <label>
-            Enter {values.idProofType} number
-            <input
-              required
-              value={values.idProofNumber}
-              onChange={(event) => setValues((current) => ({ ...current, idProofNumber: event.target.value }))}
-              placeholder={`Enter ${values.idProofType} number`}
+            Select ID Proof
+            <Autocomplete
+              options={ID_PROOF_TYPES}
+              value={values.idProofType || null}
+              onChange={(_, nextValue) => setValues((current) => ({
+                ...current,
+                idProofType: nextValue || "",
+                idProofNumber: "",
+              }))}
+              renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select ID proof" />}
             />
           </label>
-        )}
-        <label className="setup-field-wide">
+          <label>
+            {values.idProofType ? `Enter ${values.idProofType} number` : "ID Proof Number"}
+            <input
+              required={Boolean(values.idProofType)}
+              disabled={!values.idProofType}
+              value={values.idProofNumber}
+              onChange={(event) => setValues((current) => ({ ...current, idProofNumber: event.target.value }))}
+              placeholder={values.idProofType ? `Enter ${values.idProofType} number` : "Select an ID proof first"}
+            />
+          </label>
+        </div>
+        <label className="erp-field-full">
           Address
           <textarea
             required
@@ -2713,84 +2732,86 @@ function TeacherProfileFormFields({
             placeholder="Enter full residential address"
           />
         </label>
-        <div className="upload-field-stack">
-          <label className="setup-file-field">
-            Upload ID Proof (Image or PDF)
-            <input
-              key={`id-proof-${resetKey}`}
-              type="file"
-              accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"
-              required={!isEditing}
-              onChange={(event) => setIdProofFile(event.target.files?.[0] ?? null)}
-            />
-            <small>{idProofFile ? idProofFile.name : isEditing && existingIdProofFileId ? "Keep existing ID proof or choose new file" : "Choose Aadhar / PAN / Voter ID / Driving Licence file"}</small>
-          </label>
-          {idProofPreviewUrl ? (
-            <button
-              type="button"
-              className="upload-preview-thumb upload-preview-thumb-below"
-              title="Click to view full image"
-              aria-label={`Preview ${idProofFile?.name || "ID proof"} — Click to view full image`}
-              onClick={() => setPreviewModal({
-                url: idProofPreviewUrl,
-                title: idProofFile?.name || "Uploaded ID Proof",
-                isPdf: isIdProofPdf,
-              })}
-            >
-              {isIdProofPdf ? (
-                <div className="upload-preview-pdf">
-                  <iframe src={idProofPreviewUrl} title={idProofFile?.name || "ID Proof PDF"} tabIndex={-1} />
-                  <span>PDF Preview</span>
-                </div>
-              ) : (
-                <img src={idProofPreviewUrl} alt={idProofFile?.name || "Uploaded ID proof"} />
-              )}
-              <span className="upload-preview-hover">Click to view full image</span>
-            </button>
-          ) : isEditing && existingIdProofFileId ? (
-            <AuthenticatedFilePreviewThumb
-              fileId={existingIdProofFileId}
-              alt={`${values.name || "User"} · Saved ID Proof`}
-              className="upload-preview-thumb-below"
-              onOpenPreview={setPreviewModal}
-            />
-          ) : null}
-        </div>
-        <div className="upload-field-stack">
-          <label className="setup-file-field">
-            Upload Pic (Photo)
-            <input
-              key={`photo-${resetKey}`}
-              type="file"
-              accept="image/jpeg,image/png,.jpg,.jpeg,.png"
-              required={!isEditing}
-              onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)}
-            />
-            <small>{photoFile ? photoFile.name : isEditing && existingPhotoFileId ? "Keep existing photo or choose new file" : "Choose JPEG or PNG photo"}</small>
-          </label>
-          {photoPreviewUrl ? (
-            <button
-              type="button"
-              className="upload-preview-thumb upload-preview-thumb-below"
-              title="Click to view full image"
-              aria-label={`Preview ${photoFile?.name || "photo"} — Click to view full image`}
-              onClick={() => setPreviewModal({
-                url: photoPreviewUrl,
-                title: photoFile?.name || "Uploaded Photo",
-                isPdf: false,
-              })}
-            >
-              <img src={photoPreviewUrl} alt={photoFile?.name || "Uploaded photo"} />
-              <span className="upload-preview-hover">Click to view full image</span>
-            </button>
-          ) : isEditing && existingPhotoFileId ? (
-            <AuthenticatedFilePreviewThumb
-              fileId={existingPhotoFileId}
-              alt={`${values.name || "User"} · Saved Photo`}
-              className="upload-preview-thumb-below"
-              onOpenPreview={setPreviewModal}
-            />
-          ) : null}
+        <div className="erp-form-row-2">
+          <div className="upload-field-stack">
+            <label className="setup-file-field">
+              Upload ID Proof (Image or PDF)
+              <input
+                key={`id-proof-${resetKey}`}
+                type="file"
+                accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf"
+                required={!isEditing}
+                onChange={(event) => setIdProofFile(event.target.files?.[0] ?? null)}
+              />
+              <small>{idProofFile ? idProofFile.name : isEditing && existingIdProofFileId ? "Keep existing ID proof or choose new file" : "Choose Aadhar / PAN / Voter ID / Driving Licence file"}</small>
+            </label>
+            {idProofPreviewUrl ? (
+              <button
+                type="button"
+                className="upload-preview-thumb upload-preview-thumb-below"
+                title="Click to view full image"
+                aria-label={`Preview ${idProofFile?.name || "ID proof"} — Click to view full image`}
+                onClick={() => setPreviewModal({
+                  url: idProofPreviewUrl,
+                  title: idProofFile?.name || "Uploaded ID Proof",
+                  isPdf: isIdProofPdf,
+                })}
+              >
+                {isIdProofPdf ? (
+                  <div className="upload-preview-pdf">
+                    <iframe src={idProofPreviewUrl} title={idProofFile?.name || "ID Proof PDF"} tabIndex={-1} />
+                    <span>PDF Preview</span>
+                  </div>
+                ) : (
+                  <img src={idProofPreviewUrl} alt={idProofFile?.name || "Uploaded ID proof"} />
+                )}
+                <span className="upload-preview-hover">Click to view full image</span>
+              </button>
+            ) : isEditing && existingIdProofFileId ? (
+              <AuthenticatedFilePreviewThumb
+                fileId={existingIdProofFileId}
+                alt={`${values.name || "User"} · Saved ID Proof`}
+                className="upload-preview-thumb-below"
+                onOpenPreview={setPreviewModal}
+              />
+            ) : null}
+          </div>
+          <div className="upload-field-stack">
+            <label className="setup-file-field">
+              Upload Pic (Photo)
+              <input
+                key={`photo-${resetKey}`}
+                type="file"
+                accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                required={!isEditing}
+                onChange={(event) => setPhotoFile(event.target.files?.[0] ?? null)}
+              />
+              <small>{photoFile ? photoFile.name : isEditing && existingPhotoFileId ? "Keep existing photo or choose new file" : "Choose JPEG or PNG photo"}</small>
+            </label>
+            {photoPreviewUrl ? (
+              <button
+                type="button"
+                className="upload-preview-thumb upload-preview-thumb-below"
+                title="Click to view full image"
+                aria-label={`Preview ${photoFile?.name || "photo"} — Click to view full image`}
+                onClick={() => setPreviewModal({
+                  url: photoPreviewUrl,
+                  title: photoFile?.name || "Uploaded Photo",
+                  isPdf: false,
+                })}
+              >
+                <img src={photoPreviewUrl} alt={photoFile?.name || "Uploaded photo"} />
+                <span className="upload-preview-hover">Click to view full image</span>
+              </button>
+            ) : isEditing && existingPhotoFileId ? (
+              <AuthenticatedFilePreviewThumb
+                fileId={existingPhotoFileId}
+                alt={`${values.name || "User"} · Saved Photo`}
+                className="upload-preview-thumb-below"
+                onOpenPreview={setPreviewModal}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
 
