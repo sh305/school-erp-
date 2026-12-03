@@ -18,12 +18,14 @@ import * as Location from "expo-location";
 import * as Sharing from "expo-sharing";
 import { WebView } from "react-native-webview";
 import { apiRequest, API_BASE_URL, getApiAccessToken } from "./api.js";
+import { tr } from "../../src/uiLabels.js";
+import { convertTrailingAsciiWordOnSpace } from "../../src/hindiTyping.js";
 import styles from "../styles.js";
 
 const startCoordinates = { latitude: 28.6139, longitude: 77.209 };
 
-export function HrmsScreen({ page, perms, onBack }) {
-  const props = { onBack, perms };
+export function HrmsScreen({ page, perms, uiLang = "English", hindiTyping = false, onBack }) {
+  const props = { onBack, perms, uiLang, hindiTyping };
   if (page.id === "hrms-staff-create") return <StaffCreateScreen {...props} />;
   if (page.id === "hrms-geofence") return <GeofenceScreen {...props} />;
   if (page.id === "hrms-attendance-policy") return <LatePolicyScreen {...props} />;
@@ -32,10 +34,10 @@ export function HrmsScreen({ page, perms, onBack }) {
   if (page.id === "hrms-leave-approvals") return <LeaveApprovalsScreen {...props} />;
   if (page.id === "hrms-payroll") return <PayrollScreen {...props} />;
   if (page.id === "hrms-notifications") return <NotificationsScreen {...props} />;
-  return <WorkflowPage title={page.label} onBack={onBack}><Text style={styles.bodyText}>This HRMS page is not configured.</Text></WorkflowPage>;
+  return <WorkflowPage title={tr(uiLang, page.label)} onBack={onBack}><Text style={styles.bodyText}>This HRMS page is not configured.</Text></WorkflowPage>;
 }
 
-export function MobileModuleDashboard({ moduleId, onNavigatePage }) {
+export function MobileModuleDashboard({ moduleId, uiLang = "English", onNavigatePage }) {
   const [stats, setStats] = useState(null);
   const [hrmsDash, setHrmsDash] = useState(null);
   const [selectedCard, setSelectedCard] = useState("punched");
@@ -58,10 +60,10 @@ export function MobileModuleDashboard({ moduleId, onNavigatePage }) {
 
   if (isHrms && hrmsDash) {
     const cards = [
-      { key: "punched", label: "Punched", value: hrmsDash.punchedCount },
-      { key: "present", label: "Present", value: hrmsDash.presentCount },
-      { key: "absent", label: "Absent", value: hrmsDash.absentCount },
-      { key: "late", label: "Late", value: hrmsDash.lateCount },
+      { key: "punched", label: uiLang === "Hindi" ? "पंच किया" : "Punched", value: hrmsDash.punchedCount },
+      { key: "present", label: tr(uiLang, "Present"), value: hrmsDash.presentCount },
+      { key: "absent", label: tr(uiLang, "Absent"), value: hrmsDash.absentCount },
+      { key: "late", label: tr(uiLang, "Late"), value: hrmsDash.lateCount },
     ];
     const rows = selectedCard === "absent"
       ? hrmsDash.absentEmployees
@@ -122,14 +124,14 @@ export function MobileModuleDashboard({ moduleId, onNavigatePage }) {
 
   return (
     <View style={styles.panel}>
-      <Text style={styles.eyebrow}>MODULE OVERVIEW</Text>
+      <Text style={styles.eyebrow}>{uiLang === "Hindi" ? "मॉड्यूल सारांश" : "MODULE OVERVIEW"}</Text>
       <View style={styles.dashStatGrid}>
-        <View style={styles.dashStatCard}><Text style={styles.cardDetail}>Total records</Text><Text style={styles.dashStatValue}>{stats.totalRecords}</Text></View>
-        <View style={styles.dashStatCard}><Text style={styles.cardDetail}>Active</Text><Text style={styles.dashStatValue}>{stats.activeCount}</Text></View>
+        <View style={styles.dashStatCard}><Text style={styles.cardDetail}>{tr(uiLang, "Total records")}</Text><Text style={styles.dashStatValue}>{stats.totalRecords}</Text></View>
+        <View style={styles.dashStatCard}><Text style={styles.cardDetail}>{tr(uiLang, "Active")}</Text><Text style={styles.dashStatValue}>{stats.activeCount}</Text></View>
       </View>
       {series.slice(0, 5).map((item) => (
         <View key={item.label} style={styles.mobileBarRow}>
-          <Text style={styles.mobileBarLabel} numberOfLines={1}>{item.label}</Text>
+          <Text style={styles.mobileBarLabel} numberOfLines={1}>{tr(uiLang, item.label)}</Text>
           <View style={styles.mobileBarTrack}>
             <View style={[styles.mobileBarFill, { width: `${item.count > 0 ? Math.max(8, Math.round((item.count / maxVal) * 100)) : 2}%` }]} />
           </View>
@@ -287,22 +289,25 @@ function MobileProfileForm({
   existingPhotoFileId = "",
   existingIdProofFileId = "",
   onPreviewMedia,
+  uiLang = "English",
+  hindiTyping = false,
 }) {
   const localProofIsPdf = proof ? isPdfMimeOrName(proof.mimeType || proof.name) : false;
+  const ph = (val) => (hindiTyping ? convertTrailingAsciiWordOnSpace(val) : val);
 
   return (
     <>
-      <InputField label="Name" value={values.name} onChangeText={(text) => setValues((c) => ({ ...c, name: text }))} />
-      <InputField label="Father Name" value={values.fatherName} onChangeText={(text) => setValues((c) => ({ ...c, fatherName: text }))} />
-      <InputField label="Mother Name" value={values.motherName} onChangeText={(text) => setValues((c) => ({ ...c, motherName: text }))} />
-      <Text style={styles.inputLabel}>Gender</Text>
+      <InputField label={tr(uiLang, "Name")} value={values.name} onChangeText={(text) => setValues((c) => ({ ...c, name: ph(text) }))} />
+      <InputField label={tr(uiLang, "Father name")} value={values.fatherName} onChangeText={(text) => setValues((c) => ({ ...c, fatherName: ph(text) }))} />
+      <InputField label={tr(uiLang, "Mother name")} value={values.motherName} onChangeText={(text) => setValues((c) => ({ ...c, motherName: ph(text) }))} />
+      <Text style={styles.inputLabel}>{tr(uiLang, "Gender")}</Text>
       <View style={styles.optionWrap}>
         {MOBILE_GENDERS.map((g) => (
-          <Choice key={g} label={g} active={values.gender === g} onPress={() => setValues((c) => ({ ...c, gender: g }))} />
+          <Choice key={g} label={tr(uiLang, g)} active={values.gender === g} onPress={() => setValues((c) => ({ ...c, gender: g }))} />
         ))}
       </View>
-      <InputField label="Address" value={values.address} onChangeText={(text) => setValues((c) => ({ ...c, address: text }))} multiline />
-      <InputField label="Email ID" value={values.email} onChangeText={(text) => setValues((c) => ({ ...c, email: text }))} autoCapitalize="none" />
+      <InputField label={tr(uiLang, "Address")} value={values.address} onChangeText={(text) => setValues((c) => ({ ...c, address: ph(text) }))} multiline />
+      <InputField label={tr(uiLang, "Email ID")} value={values.email} onChangeText={(text) => setValues((c) => ({ ...c, email: text }))} autoCapitalize="none" />
       {includeCredentials && (
         <>
           <InputField label="Username (Login ID)" value={values.username} onChangeText={(text) => setValues((c) => ({ ...c, username: text }))} autoCapitalize="none" />
@@ -423,7 +428,7 @@ function MobileProfileForm({
   );
 }
 
-export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
+export function StaffCreateScreen({ mode = "staff", perms, uiLang = "English", hindiTyping = false, onBack }) {
   const isUserMode = mode === "user";
   const emptyValues = {
     username: "",
@@ -630,15 +635,15 @@ export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
 
   return (
     <WorkflowPage
-      title={editingProfile ? (isUserMode ? "Update user" : "Update staff & teacher") : (isUserMode ? "Create user" : "Staff & teachers")}
-      subtitle={isUserMode ? "Create or manage user login profiles. Users log in only after Principal approval." : "Create staff/teacher profile with login credentials and send to Principal for approval."}
+      title={editingProfile ? (isUserMode ? tr(uiLang, "Update user") : tr(uiLang, "Update staff & teacher")) : (isUserMode ? tr(uiLang, "Create user") : tr(uiLang, "Staff & teachers"))}
+      subtitle={isUserMode ? (uiLang === "Hindi" ? "यूज़र लॉगिन प्रोफ़ाइल बनाएँ। प्रिंसिपल की स्वीकृति के बाद लॉगिन होगा।" : "Create or manage user login profiles. Users log in only after Principal approval.") : (uiLang === "Hindi" ? "लॉगिन विवरण के साथ स्टाफ/शिक्षक प्रोफ़ाइल बनाएँ और स्वीकृति के लिए भेजें।" : "Create staff/teacher profile with login credentials and send to Principal for approval.")}
       onBack={onBack}
     >
       {cameraOpen ? (
         <View style={styles.cameraPanel}>
           <CameraView ref={camera} style={styles.profileCamera} facing="front" mode="picture" />
-          <PrimaryButton label="Take photo" onPress={capturePhoto} />
-          <SecondaryButton label="Cancel camera" onPress={() => setCameraOpen(false)} />
+          <PrimaryButton label={uiLang === "Hindi" ? "फोटो लें" : "Take photo"} onPress={capturePhoto} />
+          <SecondaryButton label={tr(uiLang, "Cancel")} onPress={() => setCameraOpen(false)} />
         </View>
       ) : (
         <>
@@ -659,33 +664,35 @@ export function StaffCreateScreen({ mode = "staff", perms, onBack }) {
                 existingPhotoFileId={editingProfile?.photoFileId || ""}
                 existingIdProofFileId={editingProfile?.idProofFileId || ""}
                 onPreviewMedia={setPreviewModal}
+                uiLang={uiLang}
+                hindiTyping={hindiTyping}
               />
               {!!error && <Text style={styles.errorText}>{error}</Text>}
               <PrimaryButton
-                label={saving ? (editingProfile ? "Updating…" : "Creating…") : editingProfile ? "Update" : (isUserMode ? "Create user" : "Create staff & teacher")}
+                label={saving ? tr(uiLang, "Saving...") : editingProfile ? (uiLang === "Hindi" ? "अपडेट करें" : "Update") : (isUserMode ? tr(uiLang, "Create user") : tr(uiLang, "Create staff & teacher"))}
                 disabled={saving}
                 onPress={submitProfile}
               />
-              {editingProfile ? <SecondaryButton label="Cancel edit" onPress={() => { setEditingProfile(null); setValues(emptyValues); setProof(null); setPhotoAsset(null); }} /> : null}
+              {editingProfile ? <SecondaryButton label={tr(uiLang, "Cancel")} onPress={() => { setEditingProfile(null); setValues(emptyValues); setProof(null); setPhotoAsset(null); }} /> : null}
             </>
           ) : null}
 
-          <Text style={styles.sectionTitle}>{isUserMode ? `Created users (${filtered.length})` : `Staff & teachers (${filtered.length})`}</Text>
+          <Text style={styles.sectionTitle}>{uiLang === "Hindi" ? `${isUserMode ? tr(uiLang, "Create user") : tr(uiLang, "Staff & teachers")} (${filtered.length})` : (isUserMode ? `Created users (${filtered.length})` : `Staff & teachers (${filtered.length})`)}</Text>
           <TextInput
             value={search}
             onChangeText={(text) => { setSearch(text); setPage(1); }}
-            placeholder={isUserMode ? "Search users..." : "Search staff & teachers..."}
+            placeholder={uiLang === "Hindi" ? "नाम या लॉगिन आईडी खोजें..." : (isUserMode ? "Search users..." : "Search staff & teachers...")}
             placeholderTextColor="#9aa69e"
             style={styles.searchBox}
           />
           {paged.map((p) => (
             <View key={p.accountId} style={styles.workflowCard}>
-              {p.isDeactivated ? <View style={styles.badgeDeactivated}><Text style={styles.badgeDeactivatedText}>Deactivated</Text></View> : null}
-              <Text style={styles.cardTitle}>{p.name} · {p.status === "Pending" ? "Waiting for approval" : p.status}</Text>
-              <Text style={styles.cardDetail}>Father Name: {p.fatherName || "—"}</Text>
-              <Text style={styles.cardDetail}>Login ID: {p.username ? `@${p.username}` : "—"} · Role: {p.role || "Teacher"} · Branch: {p.branchCode || "All branches"}</Text>
-              <Text style={styles.cardDetail}>Gender: {p.gender || "—"} · Email: {p.email || "—"}</Text>
-              <Text style={styles.cardDetail}>ID Proof: {p.idProofType || "—"} · Number: {p.idProofNumber || "—"}</Text>
+              {p.isDeactivated ? <View style={styles.badgeDeactivated}><Text style={styles.badgeDeactivatedText}>{uiLang === "Hindi" ? "बंद (Deactivated)" : "Deactivated"}</Text></View> : null}
+              <Text style={styles.cardTitle}>{p.name} · {tr(uiLang, p.status === "Pending" ? "Pending" : p.status)}</Text>
+              <Text style={styles.cardDetail}>{tr(uiLang, "Father name")}: {p.fatherName || "—"}</Text>
+              <Text style={styles.cardDetail}>{tr(uiLang, "Login ID")}: {p.username ? `@${p.username}` : "—"} · {tr(uiLang, "Roles")}: {p.role || "Teacher"} · {tr(uiLang, "Branch")}: {p.branchCode || tr(uiLang, "All branches")}</Text>
+              <Text style={styles.cardDetail}>{tr(uiLang, "Gender")}: {tr(uiLang, p.gender || "") || "—"} · {tr(uiLang, "Email ID")}: {p.email || "—"}</Text>
+              <Text style={styles.cardDetail}>{tr(uiLang, "ID proof type")}: {tr(uiLang, p.idProofType || "") || "—"} · {tr(uiLang, "ID proof number")}: {p.idProofNumber || "—"}</Text>
               <View style={styles.thumbRow}>
                 {p.photoFileId ? (
                   <RemoteFileThumb fileId={p.photoFileId} caption="Tap: Profile" title={`${p.name} · User profile`} onPreview={setPreviewModal} />
@@ -1441,7 +1448,7 @@ function LatePolicyScreen({ onBack }) {
   );
 }
 
-function ProfileApprovalsScreen({ perms, onBack }) {
+function ProfileApprovalsScreen({ perms, uiLang = "English", onBack }) {
   const [profiles, setProfiles] = useState([]);
   const [notes, setNotes] = useState({});
   const [search, setSearch] = useState("");
@@ -1494,39 +1501,39 @@ function ProfileApprovalsScreen({ perms, onBack }) {
   const paged = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
-    <WorkflowPage title="Verify teachers" subtitle={`${profiles.length} user${profiles.length === 1 ? "" : "s"} waiting for approval.`} onBack={onBack}>
-      <InfoBanner title="Principal verification" body="Verify created user and teacher profiles below. Accounts can log in and mark attendance only after approval." />
+    <WorkflowPage title={tr(uiLang, "Verify teachers")} subtitle={uiLang === "Hindi" ? `${profiles.length} उपयोगकर्ता स्वीकृति की प्रतीक्षा में हैं।` : `${profiles.length} user${profiles.length === 1 ? "" : "s"} waiting for approval.`} onBack={onBack}>
+      <InfoBanner title={uiLang === "Hindi" ? "प्रधानाचार्य सत्यापन" : "Principal verification"} body={uiLang === "Hindi" ? "स्वीकृति के बाद ही खाते लॉगिन और उपस्थिति दर्ज कर पाएँगे।" : "Verify created user and teacher profiles below. Accounts can log in and mark attendance only after approval."} />
       <TextInput
         value={search}
         onChangeText={(text) => { setSearch(text); setPage(1); }}
-        placeholder="Search pending users..."
+        placeholder={uiLang === "Hindi" ? "लंबित यूज़र खोजें..." : "Search pending users..."}
         placeholderTextColor="#9aa69e"
         style={styles.searchBox}
       />
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
-      {loading ? <Text style={styles.cardDetail}>Loading pending profiles…</Text> : filtered.length === 0 ? (
-        <EmptyPanel text={profiles.length ? "No pending users match your search." : "No users or teachers waiting for approval."} />
+      {loading ? <Text style={styles.cardDetail}>{uiLang === "Hindi" ? "लंबित प्रोफ़ाइल लोड हो रही हैं…" : "Loading pending profiles…"}</Text> : filtered.length === 0 ? (
+        <EmptyPanel text={profiles.length ? (uiLang === "Hindi" ? "खोज के अनुसार कोई यूज़र नहीं मिला।" : "No pending users match your search.") : (uiLang === "Hindi" ? "कोई यूज़र स्वीकृति के लिए लंबित नहीं है।" : "No users or teachers waiting for approval.")} />
       ) : paged.map((profile) => (
         <View key={profile.accountId} style={styles.workflowCard}>
-          <Text style={styles.cardTitle}>{profile.name} · {profile.status}</Text>
-          {profile.username ? <Text style={styles.cardDetail}>Login: @{profile.username} · Role: {profile.role || "Teacher"}</Text> : null}
-          <Text style={styles.cardDetail}>Gender: {profile.gender || "—"} · Email: {profile.email}</Text>
-          <Text style={styles.cardDetail}>Father Name: {profile.fatherName} · Mother Name: {profile.motherName}</Text>
-          <Text style={styles.cardDetail}>ID Proof: {profile.idProofType ? `${profile.idProofType} (${profile.idProofNumber})` : "Uploaded"}</Text>
-          <Text style={styles.cardDetail}>Address: {profile.address}</Text>
+          <Text style={styles.cardTitle}>{profile.name} · {tr(uiLang, profile.status)}</Text>
+          {profile.username ? <Text style={styles.cardDetail}>{tr(uiLang, "Login ID")}: @{profile.username} · {tr(uiLang, "Roles")}: {profile.role || "Teacher"}</Text> : null}
+          <Text style={styles.cardDetail}>{tr(uiLang, "Gender")}: {tr(uiLang, profile.gender || "") || "—"} · {tr(uiLang, "Email ID")}: {profile.email}</Text>
+          <Text style={styles.cardDetail}>{tr(uiLang, "Father name")}: {profile.fatherName} · {tr(uiLang, "Mother name")}: {profile.motherName}</Text>
+          <Text style={styles.cardDetail}>{tr(uiLang, "ID proof type")}: {profile.idProofType ? `${tr(uiLang, profile.idProofType)} (${profile.idProofNumber})` : "Uploaded"}</Text>
+          <Text style={styles.cardDetail}>{tr(uiLang, "Address")}: {profile.address}</Text>
           <View style={styles.thumbRow}>
             {profile.photoFileId ? (
-              <RemoteFileThumb fileId={profile.photoFileId} caption="Tap: Profile" title={`${profile.name} · User profile`} onPreview={setPreviewModal} />
+              <RemoteFileThumb fileId={profile.photoFileId} caption={tr(uiLang, "User profile")} title={`${profile.name} · ${tr(uiLang, "User profile")}`} onPreview={setPreviewModal} />
             ) : null}
             {profile.idProofFileId ? (
-              <RemoteFileThumb fileId={profile.idProofFileId} caption="Tap: ID Proof" title={`${profile.name} · ${profile.idProofType || "ID Proof"}`} onPreview={setPreviewModal} />
+              <RemoteFileThumb fileId={profile.idProofFileId} caption={tr(uiLang, "User ID proof")} title={`${profile.name} · ${tr(uiLang, profile.idProofType || "ID Proof")}`} onPreview={setPreviewModal} />
             ) : null}
           </View>
-          {profile.idProofFileId ? <SecondaryButton label="Open / share ID proof file" onPress={() => openOrShareDocument(profile.idProofFileId, setError)} /> : null}
-          <InputField label="Optional review note" value={notes[profile.accountId] || ""} onChangeText={(text) => setNotes((c) => ({ ...c, [profile.accountId]: text }))} />
+          {profile.idProofFileId ? <SecondaryButton label={uiLang === "Hindi" ? "पहचान पत्र खोलें / शेयर करें" : "Open / share ID proof file"} onPress={() => openOrShareDocument(profile.idProofFileId, setError)} /> : null}
+          <InputField label={tr(uiLang, "Note")} value={notes[profile.accountId] || ""} onChangeText={(text) => setNotes((c) => ({ ...c, [profile.accountId]: text }))} />
           <View style={styles.buttonRow}>
-            <PrimaryButton label="Verify & Approve" disabled={Boolean(perms && !perms.canApprove)} onPress={() => review(profile, "Approved")} />
-            <SecondaryButton label="Reject" disabled={Boolean(perms && !perms.canApprove)} onPress={() => review(profile, "Rejected")} />
+            <PrimaryButton label={tr(uiLang, "Approve")} disabled={Boolean(perms && !perms.canApprove)} onPress={() => review(profile, "Approved")} />
+            <SecondaryButton label={tr(uiLang, "Reject")} disabled={Boolean(perms && !perms.canApprove)} onPress={() => review(profile, "Rejected")} />
           </View>
         </View>
       ))}

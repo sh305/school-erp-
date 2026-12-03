@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { apiRequest } from "./api.js";
 import { uiText } from "../../src/uiLabels.js";
+import { convertTrailingAsciiWordOnSpace } from "../../src/hindiTyping.js";
 
 const CLASS_PRESETS = [
   { label: "Nursery–UKG", classes: ["Nursery", "LKG", "UKG"] },
@@ -21,7 +22,9 @@ const COMMON_SUBJECTS = [
   "Physical Education",
 ];
 
-export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRefreshContext, onDone, onSkip }) {
+export function MobileSetupWizard({ erpContext, uiLang = "English", hindiTyping = false, styles, onRefreshContext, onDone, onSkip }) {
+  const txt = (en, hi) => (uiLang === "Hindi" ? hi : en);
+  const ph = (val) => (hindiTyping ? convertTrailingAsciiWordOnSpace(val) : val);
   const c = erpContext?.checklist || {};
   const initialStep = !c.hasProfile ? 1 : !c.hasBranch ? 2 : (!c.hasSession || !c.hasClasses) ? 3 : 4;
   const [step, setStep] = useState(initialStep);
@@ -205,11 +208,11 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
 
       <View style={styles.optionWrap}>
         {[
-          [1, "1. School"],
-          [2, "2. Branch"],
-          [3, "3. Classes"],
-          [4, "4. Subjects"],
-          [5, "Done"],
+          [1, txt("1. School", "1. स्कूल")],
+          [2, txt("2. Branch", "2. शाखा")],
+          [3, txt("3. Classes", "3. कक्षाएँ")],
+          [4, txt("4. Subjects", "4. विषय")],
+          [5, txt("Done", "पूर्ण")],
         ].map(([n, label]) => (
           <Pressable
             key={n}
@@ -227,34 +230,34 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
 
       {step === 1 && (
         <View style={styles.panel}>
-          <Text style={styles.sectionTitle}>Step 1 · School Details</Text>
-          <Text style={styles.inputLabel}>School / Trust Name *</Text>
-          <TextInput style={styles.input} value={schoolName} onChangeText={setSchoolName} placeholder="e.g. Sunrise Public School" />
-          <Text style={styles.inputLabel}>Official Email *</Text>
+          <Text style={styles.sectionTitle}>{txt("Step 1 · School Details", "चरण 1 · स्कूल विवरण")}</Text>
+          <Text style={styles.inputLabel}>{txt("School / Trust Name *", "स्कूल / संस्था का नाम *")}</Text>
+          <TextInput style={styles.input} value={schoolName} onChangeText={(v) => setSchoolName(ph(v))} placeholder={txt("e.g. Sunrise Public School", "उदा. सनराइज पब्लिक स्कूल")} />
+          <Text style={styles.inputLabel}>{txt("Official Email *", "आधिकारिक ईमेल *")}</Text>
           <TextInput style={styles.input} value={schoolEmail} onChangeText={setSchoolEmail} autoCapitalize="none" keyboardType="email-address" placeholder="office@school.edu.in" />
-          <Text style={styles.inputLabel}>Contact Phone</Text>
+          <Text style={styles.inputLabel}>{txt("Contact Phone", "संपर्क फ़ोन")}</Text>
           <TextInput style={styles.input} value={schoolPhone} onChangeText={setSchoolPhone} keyboardType="phone-pad" placeholder="+91 98..." />
-          <Text style={styles.inputLabel}>School Address</Text>
-          <TextInput style={[styles.input, styles.multilineInput]} multiline value={schoolAddress} onChangeText={setSchoolAddress} placeholder="Campus address..." />
+          <Text style={styles.inputLabel}>{txt("School Address", "स्कूल का पता")}</Text>
+          <TextInput style={[styles.input, styles.multilineInput]} multiline value={schoolAddress} onChangeText={(v) => setSchoolAddress(ph(v))} placeholder={txt("Campus address...", "स्कूल का पता लिखें...")} />
           <Pressable disabled={saving} onPress={handleStep1} style={[styles.primaryButton, saving && styles.buttonDisabled]}>
-            <Text style={styles.primaryButtonText}>{saving ? "Saving…" : "Save & Next  ›"}</Text>
+            <Text style={styles.primaryButtonText}>{saving ? txt("Saving…", "सेव हो रहा है…") : txt("Save & Next  ›", "सेव करें व आगे बढ़ें  ›")}</Text>
           </Pressable>
         </View>
       )}
 
       {step === 2 && (
         <View style={styles.panel}>
-          <Text style={styles.sectionTitle}>Step 2 · Main Campus / Branch</Text>
-          <Text style={styles.inputLabel}>Branch / Campus Name *</Text>
-          <TextInput style={styles.input} value={branchName} onChangeText={setBranchName} placeholder="Main Campus" />
-          <Text style={styles.inputLabel}>Branch Code *</Text>
+          <Text style={styles.sectionTitle}>{txt("Step 2 · Main Campus / Branch", "चरण 2 · मुख्य शाखा / कैंपस")}</Text>
+          <Text style={styles.inputLabel}>{txt("Branch / Campus Name *", "शाखा का नाम *")}</Text>
+          <TextInput style={styles.input} value={branchName} onChangeText={(v) => setBranchName(ph(v))} placeholder={txt("Main Campus", "मुख्य कैंपस")} />
+          <Text style={styles.inputLabel}>{txt("Branch Code *", "शाखा कोड *")}</Text>
           <TextInput style={styles.input} value={branchCode} onChangeText={setBranchCode} autoCapitalize="characters" placeholder="MAIN-01" />
-          <Text style={styles.inputLabel}>Education Board</Text>
+          <Text style={styles.inputLabel}>{txt("Education Board", "शिक्षा बोर्ड")}</Text>
           <TextInput style={styles.input} value={board} onChangeText={setBoard} placeholder="CBSE / ICSE / State Board" />
           <View style={styles.buttonRow}>
-            <Pressable onPress={() => setStep(1)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>‹ Back</Text></Pressable>
+            <Pressable onPress={() => setStep(1)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{txt("‹ Back", "‹ पीछे")}</Text></Pressable>
             <Pressable disabled={saving} onPress={handleStep2} style={[styles.primaryButton, { flex: 1 }, saving && styles.buttonDisabled]}>
-              <Text style={styles.primaryButtonText}>{saving ? "Saving…" : "Save & Next  ›"}</Text>
+              <Text style={styles.primaryButtonText}>{saving ? txt("Saving…", "सेव हो रहा है…") : txt("Save & Next  ›", "सेव करें व आगे बढ़ें  ›")}</Text>
             </Pressable>
           </View>
         </View>
@@ -262,10 +265,10 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
 
       {step === 3 && (
         <View style={styles.panel}>
-          <Text style={styles.sectionTitle}>Step 3 · Academic Year & Classes</Text>
-          <Text style={styles.inputLabel}>Active Academic Year *</Text>
+          <Text style={styles.sectionTitle}>{txt("Step 3 · Academic Year & Classes", "चरण 3 · शैक्षणिक वर्ष व कक्षाएँ")}</Text>
+          <Text style={styles.inputLabel}>{txt("Active Academic Year *", "सक्रिय शैक्षणिक वर्ष *")}</Text>
           <TextInput style={styles.input} value={sessionTitle} onChangeText={setSessionTitle} placeholder="2025-26" />
-          <Text style={styles.inputLabel}>Quick Class Presets (Tap to add)</Text>
+          <Text style={styles.inputLabel}>{txt("Quick Class Presets (Tap to add)", "त्वरित कक्षा चयन (टैप करें)")}</Text>
           <View style={styles.optionWrap}>
             {CLASS_PRESETS.map((preset) => (
               <Pressable
@@ -277,7 +280,7 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
               </Pressable>
             ))}
           </View>
-          <Text style={styles.inputLabel}>Selected Classes (Tap to remove)</Text>
+          <Text style={styles.inputLabel}>{txt("Selected Classes (Tap to remove)", "चुनी हुई कक्षाएँ (हटाने के लिए टैप करें)")}</Text>
           <View style={styles.optionWrap}>
             {selectedClasses.map((cls) => (
               <Pressable key={cls} onPress={() => setSelectedClasses((curr) => curr.filter((x) => x !== cls))} style={[styles.optionChip, styles.optionChipActive]}>
@@ -286,7 +289,7 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
             ))}
           </View>
           <View style={styles.buttonRow}>
-            <TextInput style={[styles.input, { flex: 1, marginBottom: 0 }]} value={customClass} onChangeText={setCustomClass} placeholder="Custom class (e.g. Playgroup)" />
+            <TextInput style={[styles.input, { flex: 1, marginBottom: 0 }]} value={customClass} onChangeText={(v) => setCustomClass(ph(v))} placeholder={txt("Custom class (e.g. Playgroup)", "कस्टम कक्षा लिखें")} />
             <Pressable
               onPress={() => {
                 if (!customClass.trim()) return;
@@ -295,15 +298,15 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
               }}
               style={styles.secondaryButton}
             >
-              <Text style={styles.secondaryButtonText}>Add</Text>
+              <Text style={styles.secondaryButtonText}>{txt("Add", "जोड़ें")}</Text>
             </Pressable>
           </View>
-          <Text style={styles.inputLabel}>Sections per class</Text>
+          <Text style={styles.inputLabel}>{txt("Sections per class", "प्रति कक्षा सेक्शन")}</Text>
           <TextInput style={styles.input} value={sections} onChangeText={setSections} placeholder="A, B, C" />
           <View style={styles.buttonRow}>
-            <Pressable onPress={() => setStep(2)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>‹ Back</Text></Pressable>
+            <Pressable onPress={() => setStep(2)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{txt("‹ Back", "‹ पीछे")}</Text></Pressable>
             <Pressable disabled={saving} onPress={handleStep3} style={[styles.primaryButton, { flex: 1 }, saving && styles.buttonDisabled]}>
-              <Text style={styles.primaryButtonText}>{saving ? "Saving…" : "Save & Next  ›"}</Text>
+              <Text style={styles.primaryButtonText}>{saving ? txt("Saving…", "सेव हो रहा है…") : txt("Save & Next  ›", "सेव करें व आगे बढ़ें  ›")}</Text>
             </Pressable>
           </View>
         </View>
@@ -311,8 +314,8 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
 
       {step === 4 && (
         <View style={styles.panel}>
-          <Text style={styles.sectionTitle}>Step 4 · Subjects & School Rules</Text>
-          <Text style={styles.inputLabel}>Tap subjects to include</Text>
+          <Text style={styles.sectionTitle}>{txt("Step 4 · Subjects & School Rules", "चरण 4 · विषय व स्कूल नियम")}</Text>
+          <Text style={styles.inputLabel}>{txt("Tap subjects to include", "शामिल करने के लिए विषय चुनें")}</Text>
           <View style={styles.optionWrap}>
             {COMMON_SUBJECTS.map((subj) => {
               const active = selectedSubjects.some((s) => s.toLowerCase() === subj.toLowerCase());
@@ -328,7 +331,7 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
             })}
           </View>
           <View style={styles.buttonRow}>
-            <TextInput style={[styles.input, { flex: 1, marginBottom: 0 }]} value={customSubject} onChangeText={setCustomSubject} placeholder="Add custom subject" />
+            <TextInput style={[styles.input, { flex: 1, marginBottom: 0 }]} value={customSubject} onChangeText={(v) => setCustomSubject(ph(v))} placeholder={txt("Add custom subject", "अन्य विषय जोड़ें")} />
             <Pressable
               onPress={() => {
                 if (!customSubject.trim()) return;
@@ -337,10 +340,10 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
               }}
               style={styles.secondaryButton}
             >
-              <Text style={styles.secondaryButtonText}>Add</Text>
+              <Text style={styles.secondaryButtonText}>{txt("Add", "जोड़ें")}</Text>
             </Pressable>
           </View>
-          <Text style={styles.inputLabel}>Default Language</Text>
+          <Text style={styles.inputLabel}>{txt("Default Language", "डिफ़ॉल्ट भाषा")}</Text>
           <View style={styles.optionWrap}>
             {["English", "Hindi"].map((langOpt) => (
               <Pressable key={langOpt} onPress={() => setLanguage(langOpt)} style={[styles.optionChip, language === langOpt && styles.optionChipActive]}>
@@ -348,17 +351,17 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
               </Pressable>
             ))}
           </View>
-          <Text style={styles.inputLabel}>Weekly Off Day</Text>
+          <Text style={styles.inputLabel}>{txt("Weekly Off Day", "साप्ताहिक अवकाश दिन")}</Text>
           <TextInput style={styles.input} value={weeklyOffDays} onChangeText={setWeeklyOffDays} placeholder="Sunday" />
-          <Text style={styles.inputLabel}>Admission Prefix / Fee Receipt Prefix</Text>
+          <Text style={styles.inputLabel}>{txt("Admission Prefix / Fee Receipt Prefix", "प्रवेश प्रीफ़िक्स / रसीद प्रीफ़िक्स")}</Text>
           <View style={styles.buttonRow}>
             <TextInput style={[styles.input, { flex: 1 }]} value={admissionPrefix} onChangeText={setAdmissionPrefix} placeholder="ADM-" />
             <TextInput style={[styles.input, { flex: 1 }]} value={feeReceiptPrefix} onChangeText={setFeeReceiptPrefix} placeholder="REC-" />
           </View>
           <View style={styles.buttonRow}>
-            <Pressable onPress={() => setStep(3)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>‹ Back</Text></Pressable>
+            <Pressable onPress={() => setStep(3)} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>{txt("‹ Back", "‹ पीछे")}</Text></Pressable>
             <Pressable disabled={saving} onPress={handleStep4} style={[styles.primaryButton, { flex: 1 }, saving && styles.buttonDisabled]}>
-              <Text style={styles.primaryButtonText}>{saving ? "Finishing…" : "Complete Setup ✓"}</Text>
+              <Text style={styles.primaryButtonText}>{saving ? txt("Finishing…", "पूरा हो रहा है…") : txt("Complete Setup ✓", "सेटअप पूरा करें ✓")}</Text>
             </Pressable>
           </View>
         </View>
@@ -366,12 +369,15 @@ export function MobileSetupWizard({ erpContext, uiLang = "English", styles, onRe
 
       {step === 5 && (
         <View style={styles.panel}>
-          <Text style={styles.pageTitle}>Your School Is Ready!</Text>
+          <Text style={styles.pageTitle}>{txt("Your School Is Ready!", "आपका स्कूल तैयार है!")}</Text>
           <Text style={styles.bodyText}>
-            School Profile, {branchName}, Academic Year {sessionTitle}, {selectedClasses.length} Classes and {selectedSubjects.length} Subjects are now configured for both Web & Mobile!
+            {txt(
+              `School Profile, ${branchName}, Academic Year ${sessionTitle}, ${selectedClasses.length} Classes and ${selectedSubjects.length} Subjects are now configured for both Web & Mobile!`,
+              `स्कूल प्रोफ़ाइल, ${branchName}, शैक्षणिक वर्ष ${sessionTitle}, ${selectedClasses.length} कक्षाएँ व ${selectedSubjects.length} विषय अब वेब और मोबाइल दोनों के लिए तैयार हैं!`,
+            )}
           </Text>
           <Pressable onPress={onDone} style={styles.primaryButton}>
-            <Text style={styles.primaryButtonText}>Open School Modules</Text>
+            <Text style={styles.primaryButtonText}>{txt("Open School Modules", "स्कूल मॉड्यूल खोलें")}</Text>
           </Pressable>
         </View>
       )}

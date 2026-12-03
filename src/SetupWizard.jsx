@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Building2, CalendarDays, Check, CheckCircle2, Settings, Sparkles, Upload, X } from "lucide-react";
 import { uiText } from "./uiLabels.js";
+import { convertTrailingAsciiWordOnSpace } from "./hindiTyping.js";
 
 const CLASS_PRESETS = [
   { label: "Pre-Primary (Nursery–UKG)", classes: ["Nursery", "LKG", "UKG"], startOrder: 1 },
@@ -26,11 +27,14 @@ export function SetupWizardModal({
   apiBaseUrl,
   erpContext,
   uiLang = "English",
+  hindiTyping = false,
   onRefreshContext,
   onCompleted,
   onSkip,
   onOpenStaff,
 }) {
+  const txt = (en, hi) => (uiLang === "Hindi" ? hi : en);
+  const ph = (val) => (hindiTyping ? convertTrailingAsciiWordOnSpace(val) : val);
   const checklist = erpContext?.checklist || {};
   const initialStep = !checklist.hasProfile
     ? 1
@@ -252,11 +256,11 @@ export function SetupWizardModal({
   }
 
   const wizardSteps = [
-    { n: 1, label: "School & Logo", icon: Sparkles },
-    { n: 2, label: "Branches", icon: Building2 },
-    { n: 3, label: "Year & Classes", icon: CalendarDays },
-    { n: 4, label: "Subjects & Rules", icon: Settings },
-    { n: 5, label: "Done!", icon: CheckCircle2 },
+    { n: 1, label: txt("School & Logo", "स्कूल व लोगो"), icon: Sparkles },
+    { n: 2, label: txt("Branches", "शाखाएँ"), icon: Building2 },
+    { n: 3, label: txt("Year & Classes", "सत्र व कक्षाएँ"), icon: CalendarDays },
+    { n: 4, label: txt("Subjects & Rules", "विषय व नियम"), icon: Settings },
+    { n: 5, label: txt("Done!", "पूर्ण!"), icon: CheckCircle2 },
   ];
 
   return (
@@ -297,50 +301,50 @@ export function SetupWizardModal({
         {step === 1 && (
           <form className="wizard-form" onSubmit={submitStep1}>
             <div className="erp-form-grid">
-              <label>School / Organization Name *<input required value={school.trustName} onChange={(e) => setSchool({ ...school, trustName: e.target.value })} placeholder="e.g. Sunrise Public School" /></label>
-              <label>Official Email *<input required type="email" value={school.headOfficeEmail} onChange={(e) => setSchool({ ...school, headOfficeEmail: e.target.value })} placeholder="office@school.edu.in" /></label>
-              <label>Contact Phone<input type="tel" value={school.headOfficePhone} onChange={(e) => setSchool({ ...school, headOfficePhone: e.target.value })} placeholder="+91 98..." /></label>
-              <label>Registration / Affiliation No.<input value={school.registrationNumber} onChange={(e) => setSchool({ ...school, registrationNumber: e.target.value })} placeholder="Optional" /></label>
-              <label>Website URL<input type="url" value={school.websiteUrl} onChange={(e) => setSchool({ ...school, websiteUrl: e.target.value })} placeholder="https://..." /></label>
+              <label>{txt("School / Organization Name *", "स्कूल / संस्था का नाम *")}<input required value={school.trustName} onChange={(e) => setSchool({ ...school, trustName: ph(e.target.value) })} placeholder={txt("e.g. Sunrise Public School", "उदा. सनराइज पब्लिक स्कूल")} /></label>
+              <label>{txt("Official Email *", "आधिकारिक ईमेल *")}<input required type="email" value={school.headOfficeEmail} onChange={(e) => setSchool({ ...school, headOfficeEmail: e.target.value })} placeholder="office@school.edu.in" /></label>
+              <label>{txt("Contact Phone", "संपर्क फ़ोन")}<input type="tel" value={school.headOfficePhone} onChange={(e) => setSchool({ ...school, headOfficePhone: e.target.value })} placeholder="+91 98..." /></label>
+              <label>{txt("Registration / Affiliation No.", "पंजीकरण / मान्यता नंबर")}<input value={school.registrationNumber} onChange={(e) => setSchool({ ...school, registrationNumber: e.target.value })} placeholder={txt("Optional", "वैकल्पिक")} /></label>
+              <label>{txt("Website URL", "वेबसाइट पता (URL)")}<input type="url" value={school.websiteUrl} onChange={(e) => setSchool({ ...school, websiteUrl: e.target.value })} placeholder="https://..." /></label>
               <div className="upload-field-stack">
                 <label className="setup-file-field">
-                  Upload School Logo
+                  {txt("Upload School Logo", "स्कूल लोगो अपलोड करें")}
                   <input type="file" accept="image/png,image/svg+xml,image/jpeg" onChange={handleLogoUpload} />
-                  <small>{uploadingLogo ? "Uploading logo..." : school.organizationLogo ? "Logo uploaded ✓" : "PNG, JPG or SVG"}</small>
+                  <small>{uploadingLogo ? txt("Uploading logo...", "लोगो अपलोड हो रहा है...") : school.organizationLogo ? txt("Logo uploaded ✓", "लोगो अपलोड हो गया ✓") : "PNG, JPG / SVG"}</small>
                 </label>
                 {school.organizationLogo?.startsWith("/api/setup/files/") && (
                   <img src={`${apiBaseUrl}${school.organizationLogo}`} alt="School logo" className="setup-logo-preview" />
                 )}
               </div>
-              <label className="erp-field-full">School Address<textarea value={school.headOfficeAddress} onChange={(e) => setSchool({ ...school, headOfficeAddress: e.target.value })} placeholder="Full school address..." /></label>
+              <label className="erp-field-full">{txt("School Address", "स्कूल का पूरा पता")}<textarea value={school.headOfficeAddress} onChange={(e) => setSchool({ ...school, headOfficeAddress: ph(e.target.value) })} placeholder={txt("Full school address...", "स्कूल का पूरा पता लिखें...")} /></label>
             </div>
             <div className="wizard-actions">
-              <button type="button" className="button button-outline" onClick={onSkip}>Skip setup for now</button>
-              <button type="submit" className="button button-primary" disabled={saving || uploadingLogo}>{saving ? "Saving..." : "Save & Next"} <ArrowRight size={15} /></button>
+              <button type="button" className="button button-outline" onClick={onSkip}>{txt("Skip setup for now", "अभी छोड़ें (Skip)")}</button>
+              <button type="submit" className="button button-primary" disabled={saving || uploadingLogo}>{saving ? txt("Saving...", "सेव हो रहा है...") : txt("Save & Next", "सेव करें व आगे बढ़ें")} <ArrowRight size={15} /></button>
             </div>
           </form>
         )}
 
         {step === 2 && (
           <form className="wizard-form" onSubmit={submitStep2}>
-            <p className="wizard-hint">Most single-campus schools only need 1 branch. Click <strong>+ Add another branch</strong> if you operate multiple campuses.</p>
+            <p className="wizard-hint">{txt("Most single-campus schools only need 1 branch. Click + Add another branch if you operate multiple campuses.", "अधिकांश स्कूलों को केवल 1 शाखा की ज़रूरत होती है। एक से अधिक कैंपस होने पर + नई शाखा जोड़ें।")}</p>
             <div className="wizard-branch-list">
               {branches.map((branch, idx) => (
                 <div className="wizard-branch-row" key={idx}>
-                  <label>Branch / Campus Name *<input required value={branch.branchName} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, branchName: e.target.value } : item))} placeholder="e.g. Main Campus" /></label>
-                  <label>Branch Code *<input required value={branch.branchCode} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, branchCode: e.target.value } : item))} placeholder="e.g. MAIN-01" /></label>
-                  <label>Board<input value={branch.board} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, board: e.target.value } : item))} placeholder="CBSE / ICSE" /></label>
-                  <label>Principal Name<input value={branch.principalName} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, principalName: e.target.value } : item))} placeholder="Optional" /></label>
+                  <label>{txt("Branch / Campus Name *", "शाखा का नाम *")}<input required value={branch.branchName} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, branchName: ph(e.target.value) } : item))} placeholder={txt("e.g. Main Campus", "उदा. मुख्य कैंपस")} /></label>
+                  <label>{txt("Branch Code *", "शाखा कोड *")}<input required value={branch.branchCode} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, branchCode: e.target.value } : item))} placeholder="e.g. MAIN-01" /></label>
+                  <label>{txt("Board", "बोर्ड")}<input value={branch.board} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, board: e.target.value } : item))} placeholder="CBSE / ICSE" /></label>
+                  <label>{txt("Principal Name", "प्रधानाचार्य का नाम")}<input value={branch.principalName} onChange={(e) => setBranches((curr) => curr.map((item, i) => i === idx ? { ...item, principalName: ph(e.target.value) } : item))} placeholder={txt("Optional", "वैकल्पिक")} /></label>
                   {branches.length > 1 && (
                     <button type="button" className="icon-button danger-action" onClick={() => setBranches((curr) => curr.filter((_, i) => i !== idx))} aria-label="Remove branch"><X size={16} /></button>
                   )}
                 </div>
               ))}
             </div>
-            <button type="button" className="filter-button" onClick={() => setBranches((c) => [...c, { branchName: "", branchCode: `BR-0${c.length + 1}`, board: "CBSE", principalName: "", branchAddress: "" }])}>+ Add another branch</button>
+            <button type="button" className="filter-button" onClick={() => setBranches((c) => [...c, { branchName: "", branchCode: `BR-0${c.length + 1}`, board: "CBSE", principalName: "", branchAddress: "" }])}>{txt("+ Add another branch", "+ एक और शाखा जोड़ें")}</button>
             <div className="wizard-actions">
-              <button type="button" className="button button-outline" onClick={() => setStep(1)}><ArrowLeft size={15} /> Back</button>
-              <button type="submit" className="button button-primary" disabled={saving}>{saving ? "Saving..." : "Save & Next"} <ArrowRight size={15} /></button>
+              <button type="button" className="button button-outline" onClick={() => setStep(1)}><ArrowLeft size={15} /> {txt("Back", "पीछे")}</button>
+              <button type="submit" className="button button-primary" disabled={saving}>{saving ? txt("Saving...", "सेव हो रहा है...") : txt("Save & Next", "सेव करें व आगे बढ़ें")} <ArrowRight size={15} /></button>
             </div>
           </form>
         )}
@@ -348,12 +352,12 @@ export function SetupWizardModal({
         {step === 3 && (
           <form className="wizard-form" onSubmit={submitStep3}>
             <div className="erp-form-grid">
-              <label>Active Academic Year *<input required value={session.sessionTitle} onChange={(e) => setSession({ ...session, sessionTitle: e.target.value })} placeholder="e.g. 2025-26" /></label>
-              <label>Session Start Date *<input required type="date" value={session.sessionStartDate} onChange={(e) => setSession({ ...session, sessionStartDate: e.target.value })} /></label>
-              <label>Session End Date *<input required type="date" value={session.sessionEndDate} onChange={(e) => setSession({ ...session, sessionEndDate: e.target.value })} /></label>
+              <label>{txt("Active Academic Year *", "सक्रिय शैक्षणिक वर्ष *")}<input required value={session.sessionTitle} onChange={(e) => setSession({ ...session, sessionTitle: e.target.value })} placeholder="e.g. 2025-26" /></label>
+              <label>{txt("Session Start Date *", "सत्र प्रारंभ तिथि *")}<input required type="date" value={session.sessionStartDate} onChange={(e) => setSession({ ...session, sessionStartDate: e.target.value })} /></label>
+              <label>{txt("Session End Date *", "सत्र समाप्ति तिथि *")}<input required type="date" value={session.sessionEndDate} onChange={(e) => setSession({ ...session, sessionEndDate: e.target.value })} /></label>
             </div>
             <div className="wizard-presets-box">
-              <strong>Quick Class Picker (1-Click Presets)</strong>
+              <strong>{txt("Quick Class Picker (1-Click Presets)", "त्वरित कक्षा चयन (1-क्लिक प्रीसेट)")}</strong>
               <div className="wizard-preset-row">
                 {CLASS_PRESETS.map((preset) => (
                   <button key={preset.label} type="button" className="filter-button" onClick={() => applyClassPreset(preset.classes)}>
@@ -372,8 +376,8 @@ export function SetupWizardModal({
               <div className="wizard-inline-add">
                 <input
                   value={customClass}
-                  onChange={(e) => setCustomClass(e.target.value)}
-                  placeholder="Add custom class (e.g. Playgroup)"
+                  onChange={(e) => setCustomClass(ph(e.target.value))}
+                  placeholder={txt("Add custom class (e.g. Playgroup)", "कस्टम कक्षा जोड़ें (उदा. कक्षा 5 / Playgroup)")}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && customClass.trim()) {
                       e.preventDefault();
@@ -391,17 +395,17 @@ export function SetupWizardModal({
                     setCustomClass("");
                   }}
                 >
-                  Add class
+                  {txt("Add class", "कक्षा जोड़ें")}
                 </button>
               </div>
             </div>
             <div className="erp-form-row-2" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              <label>Sections per class<input value={defaultSections} onChange={(e) => setDefaultSections(e.target.value)} placeholder="A, B, C" /></label>
-              <label>Max students per section<input type="number" value={sectionCapacity} onChange={(e) => setSectionCapacity(e.target.value)} placeholder="40" /></label>
+              <label>{txt("Sections per class", "प्रति कक्षा सेक्शन")}<input value={defaultSections} onChange={(e) => setDefaultSections(e.target.value)} placeholder="A, B, C" /></label>
+              <label>{txt("Max students per section", "प्रति सेक्शन अधिकतम छात्र")}<input type="number" value={sectionCapacity} onChange={(e) => setSectionCapacity(e.target.value)} placeholder="40" /></label>
             </div>
             <div className="wizard-actions">
-              <button type="button" className="button button-outline" onClick={() => setStep(2)}><ArrowLeft size={15} /> Back</button>
-              <button type="submit" className="button button-primary" disabled={saving}>{saving ? "Saving..." : "Save & Next"} <ArrowRight size={15} /></button>
+              <button type="button" className="button button-outline" onClick={() => setStep(2)}><ArrowLeft size={15} /> {txt("Back", "पीछे")}</button>
+              <button type="submit" className="button button-primary" disabled={saving}>{saving ? txt("Saving...", "सेव हो रहा है...") : txt("Save & Next", "सेव करें व आगे बढ़ें")} <ArrowRight size={15} /></button>
             </div>
           </form>
         )}
@@ -409,7 +413,7 @@ export function SetupWizardModal({
         {step === 4 && (
           <form className="wizard-form" onSubmit={submitStep4}>
             <div className="wizard-presets-box">
-              <strong>Select Subjects Taught in School</strong>
+              <strong>{txt("Select Subjects Taught in School", "स्कूल में पढ़ाए जाने वाले विषय चुनें")}</strong>
               <div className="wizard-preset-row">
                 {COMMON_SUBJECTS.map((subj) => {
                   const active = selectedSubjects.some((s) => s.toLowerCase() === subj.name.toLowerCase());
@@ -426,7 +430,7 @@ export function SetupWizardModal({
                 })}
               </div>
               <div className="wizard-inline-add">
-                <input value={customSubject} onChange={(e) => setCustomSubject(e.target.value)} placeholder="Add another subject (e.g. Sanskrit)" />
+                <input value={customSubject} onChange={(e) => setCustomSubject(ph(e.target.value))} placeholder={txt("Add another subject (e.g. Sanskrit)", "अन्य विषय जोड़ें (उदा. संस्कृत)")} />
                 <button
                   type="button"
                   className="button button-outline"
@@ -436,21 +440,21 @@ export function SetupWizardModal({
                     setCustomSubject("");
                   }}
                 >
-                  Add subject
+                  {txt("Add subject", "विषय जोड़ें")}
                 </button>
               </div>
             </div>
             <div className="erp-form-grid">
-              <label>Preferred UI Language<select value={prefs.systemLanguage} onChange={(e) => setPrefs({ ...prefs, systemLanguage: e.target.value })}><option value="English">English</option><option value="Hindi">Hindi (हिन्दी)</option></select></label>
-              <label>Weekly Off Day(s)<input value={prefs.weeklyOffDays} onChange={(e) => setPrefs({ ...prefs, weeklyOffDays: e.target.value })} placeholder="Sunday" /></label>
-              <label>Admission Number Prefix<input value={prefs.admissionPrefix} onChange={(e) => setPrefs({ ...prefs, admissionPrefix: e.target.value })} placeholder="ADM-" /></label>
-              <label>Fee Receipt Prefix<input value={prefs.feeReceiptPrefix} onChange={(e) => setPrefs({ ...prefs, feeReceiptPrefix: e.target.value })} placeholder="REC-" /></label>
-              <label>Currency<select value={prefs.currency} onChange={(e) => setPrefs({ ...prefs, currency: e.target.value })}><option value="INR (₹)">INR (₹)</option><option value="USD ($)">USD ($)</option></select></label>
-              <label>Attendance Mode<select value={prefs.attendanceMode} onChange={(e) => setPrefs({ ...prefs, attendanceMode: e.target.value })}><option value="Daily once (Morning)">Daily once (Morning)</option><option value="Period-wise">Period-wise</option></select></label>
+              <label>{txt("Preferred UI Language", "पसंदीदा भाषा")}<select value={prefs.systemLanguage} onChange={(e) => setPrefs({ ...prefs, systemLanguage: e.target.value })}><option value="English">English</option><option value="Hindi">Hindi (हिन्दी)</option></select></label>
+              <label>{txt("Weekly Off Day(s)", "साप्ताहिक अवकाश दिन")}<input value={prefs.weeklyOffDays} onChange={(e) => setPrefs({ ...prefs, weeklyOffDays: e.target.value })} placeholder="Sunday" /></label>
+              <label>{txt("Admission Number Prefix", "प्रवेश संख्या प्रीफ़िक्स")}<input value={prefs.admissionPrefix} onChange={(e) => setPrefs({ ...prefs, admissionPrefix: e.target.value })} placeholder="ADM-" /></label>
+              <label>{txt("Fee Receipt Prefix", "रसीद संख्या प्रीफ़िक्स")}<input value={prefs.feeReceiptPrefix} onChange={(e) => setPrefs({ ...prefs, feeReceiptPrefix: e.target.value })} placeholder="REC-" /></label>
+              <label>{txt("Currency", "मुद्रा")}<select value={prefs.currency} onChange={(e) => setPrefs({ ...prefs, currency: e.target.value })}><option value="INR (₹)">INR (₹)</option><option value="USD ($)">USD ($)</option></select></label>
+              <label>{txt("Attendance Mode", "उपस्थिति तरीका")}<select value={prefs.attendanceMode} onChange={(e) => setPrefs({ ...prefs, attendanceMode: e.target.value })}><option value="Daily once (Morning)">Daily once (Morning)</option><option value="Period-wise">Period-wise</option></select></label>
             </div>
             <div className="wizard-actions">
-              <button type="button" className="button button-outline" onClick={() => setStep(3)}><ArrowLeft size={15} /> Back</button>
-              <button type="submit" className="button button-primary" disabled={saving}>{saving ? "Finishing setup..." : "Complete Setup"} <Check size={15} /></button>
+              <button type="button" className="button button-outline" onClick={() => setStep(3)}><ArrowLeft size={15} /> {txt("Back", "पीछे")}</button>
+              <button type="submit" className="button button-primary" disabled={saving}>{saving ? txt("Finishing setup...", "सेटअप पूरा हो रहा है...") : txt("Complete Setup", "सेटअप पूरा करें")} <Check size={15} /></button>
             </div>
           </form>
         )}
@@ -458,17 +462,17 @@ export function SetupWizardModal({
         {step === 5 && (
           <div className="wizard-done">
             <span className="wizard-done-icon"><CheckCircle2 size={34} /></span>
-            <h3>Your School Is Ready!</h3>
-            <p>All dropdowns across Admissions, Timetable, Attendance, Fees, and the Mobile App will now automatically use your configured school details.</p>
+            <h3>{txt("Your School Is Ready!", "आपका स्कूल तैयार है!")}</h3>
+            <p>{txt("All dropdowns across Admissions, Timetable, Attendance, Fees, and the Mobile App will now automatically use your configured school details.", "एडमिशन, टाइमटेबल, उपस्थिति, फीस और मोबाइल ऐप के सभी ड्रॉपडाउन अब आपके द्वारा सेट किए गए विवरण से अपने-आप भरेंगे।")}</p>
             <div className="wizard-done-summary">
-              <span>✓ School: <strong>{school.trustName || erpContext?.school?.name}</strong></span>
-              <span>✓ Academic Year: <strong>{session.sessionTitle}</strong></span>
-              <span>✓ Classes Ready: <strong>{selectedClasses.length}</strong></span>
-              <span>✓ Subjects Ready: <strong>{selectedSubjects.length}</strong></span>
+              <span>✓ {txt("School", "स्कूल")}: <strong>{school.trustName || erpContext?.school?.name}</strong></span>
+              <span>✓ {txt("Academic Year", "सत्र")}: <strong>{session.sessionTitle}</strong></span>
+              <span>✓ {txt("Classes Ready", "कक्षाएँ")}: <strong>{selectedClasses.length}</strong></span>
+              <span>✓ {txt("Subjects Ready", "विषय")}: <strong>{selectedSubjects.length}</strong></span>
             </div>
             <div className="wizard-actions">
-              <button type="button" className="button button-outline" onClick={onCompleted || onSkip}>Explore All Modules</button>
-              <button type="button" className="button button-primary" onClick={onOpenStaff}>Next: Add Teachers & Staff <ArrowRight size={15} /></button>
+              <button type="button" className="button button-outline" onClick={onCompleted || onSkip}>{txt("Explore All Modules", "सभी मॉड्यूल देखें")}</button>
+              <button type="button" className="button button-primary" onClick={onOpenStaff}>{txt("Next: Add Teachers & Staff", "आगे: शिक्षक व स्टाफ जोड़ें")} <ArrowRight size={15} /></button>
             </div>
           </div>
         )}

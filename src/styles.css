@@ -993,3 +993,5 @@ tbody tr:last-child td { border-bottom: 0; }
 .wizard-done p { margin: 0; max-width: 520px; font-size: 13px; color: #54665c; }
 .wizard-done-summary { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 .wizard-done-summary span { padding: 6px 12px; border-radius: 999px; background: #f4f8f5; border: 1px solid #dbe6de; font-size: 12px; color: #19342d; }
+.filter-button-active { border-color: #245746 !important; background: #eaf4ef !important; color: #19342d !important; font-weight: 700; }
+.hindi-typing-hint { margin: 0 0 10px; padding: 7px 11px; border-radius: 7px; border: 1px solid #cce2d5; background: #f3faf5; color: #1e4b3a; font-size: 11px; }

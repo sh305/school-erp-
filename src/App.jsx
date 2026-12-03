@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from "react";
 import Autocomplete from "@mui/material/Autocomplete";
 import TextField from "@mui/material/TextField";
 import L from "leaflet";
@@ -52,7 +52,15 @@ import {
 } from "lucide-react";
 import { erpModuleByLabel, erpModuleCards, getErpNavigation, getRbacModuleMenus } from "./erpModules.js";
 import { SetupWizardModal } from "./SetupWizard.jsx";
-import { uiText } from "./uiLabels.js";
+import { tr, uiText } from "./uiLabels.js";
+import { convertTrailingAsciiWordOnSpace, shouldEnableHindiTypingForField } from "./hindiTyping.js";
+
+const UiLangContext = createContext({
+  uiLang: "English",
+  hindiTyping: false,
+  toggleUiLang: () => {},
+  toggleHindiTyping: () => {},
+});
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const ERP_TOKEN_KEY = "school-erp-access-token";
@@ -270,6 +278,7 @@ function Brand({ inverse = false, schoolName = "", logoUrl = "", subtitle = "" }
 }
 
 function SidebarMenuItem({ item, active, expandedMenus, setExpandedMenus, onSelect, level = 0 }) {
+  const { uiLang } = useContext(UiLangContext);
   const Icon = menuIcons[item.icon] ?? BookOpen;
   const hasChildren = Boolean(item.children?.length);
   const isExpanded = Boolean(expandedMenus[item.label]);
@@ -291,7 +300,7 @@ function SidebarMenuItem({ item, active, expandedMenus, setExpandedMenus, onSele
         }}
       >
         <Icon size={17} strokeWidth={1.8} />
-        <span>{item.label}</span>
+        <span>{tr(uiLang, item.label)}</span>
         {item.id === "student-directory" && <span className="nav-count">428</span>}
         {hasChildren && (isExpanded ? <ChevronDown className="nav-chevron" size={14} /> : <ChevronMenu className="nav-chevron" size={14} />)}
       </button>
@@ -406,7 +415,7 @@ function canViewErpMenu(myPermissions, role, menuId) {
 function exportRowsToCsv(filename, headers, rows) {
   const escapeCell = (val) => `"${String(val ?? "").replaceAll('"', '""')}"`;
   const csv = [headers.map(escapeCell).join(","), ...rows.map((r) => r.map(escapeCell).join(","))].join("\r\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -418,17 +427,22 @@ function exportRowsToCsv(filename, headers, rows) {
 }
 
 function TablePaginationBar({ totalCount, shownCount, page, pageSize, onPageChange }) {
+  const { uiLang } = useContext(UiLangContext);
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const currentPage = Math.min(page, totalPages);
   const startRow = totalCount ? (currentPage - 1) * pageSize + 1 : 0;
   const endRow = Math.min(startRow + shownCount - 1, totalCount);
   return (
     <div className="table-pagination">
-      <span>Showing <strong>{totalCount ? `${startRow}–${endRow}` : 0}</strong> of <strong>{totalCount}</strong> records</span>
+      <span>
+        {uiLang === "Hindi"
+          ? <><strong>{totalCount ? `${startRow}–${endRow}` : 0}</strong> / <strong>{totalCount}</strong> रिकॉर्ड दिख रहे हैं</>
+          : <>Showing <strong>{totalCount ? `${startRow}–${endRow}` : 0}</strong> of <strong>{totalCount}</strong> records</>}
+      </span>
       <div className="pagination-controls">
-        <button type="button" disabled={currentPage <= 1} onClick={() => onPageChange(Math.max(1, currentPage - 1))}>Previous</button>
-        <span className="pagination-page-label">Page {currentPage} of {totalPages}</span>
-        <button type="button" disabled={currentPage >= totalPages} onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}>Next</button>
+        <button type="button" disabled={currentPage <= 1} onClick={() => onPageChange(Math.max(1, currentPage - 1))}>{tr(uiLang, "Previous")}</button>
+        <span className="pagination-page-label">{uiLang === "Hindi" ? `पेज ${currentPage} / ${totalPages}` : `Page ${currentPage} of ${totalPages}`}</span>
+        <button type="button" disabled={currentPage >= totalPages} onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}>{tr(uiLang, "Next")}</button>
       </div>
     </div>
   );
@@ -467,12 +481,25 @@ function App() {
   const [myPermissions, setMyPermissions] = useState(null);
   const [initialScreenLabel, setInitialScreenLabel] = useState("");
   const [uiLang, setUiLang] = useState(() => window.localStorage.getItem("school-erp-ui-lang") || "English");
+  const [hindiTyping, setHindiTyping] = useState(() => window.localStorage.getItem("school-erp-hindi-typing") === "1");
   const [showWizard, setShowWizard] = useState(false);
 
   function toggleUiLang() {
     setUiLang((current) => {
       const next = current === "Hindi" ? "English" : "Hindi";
       window.localStorage.setItem("school-erp-ui-lang", next);
+      if (next === "Hindi") {
+        setHindiTyping(true);
+        window.localStorage.setItem("school-erp-hindi-typing", "1");
+      }
+      return next;
+    });
+  }
+
+  function toggleHindiTyping() {
+    setHindiTyping((current) => {
+      const next = !current;
+      window.localStorage.setItem("school-erp-hindi-typing", next ? "1" : "0");
       return next;
     });
   }
@@ -578,114 +605,123 @@ function App() {
     }
   }
 
-  return view === "public" ? (
-    <>
-      <PublicSite
-        publicSetup={publicSetup}
-        onDashboard={() => openPortal("Admin")}
-        onApply={() => setShowAdmission(true)}
-        onRole={openPortal}
-      />
-      {showAdmission && <AdmissionModal publicSetup={publicSetup} onClose={() => setShowAdmission(false)} />}
-    </>
-  ) : view === "erp-login" ? (
-    <ErpLoginPage
-      expectedRole="Administrator"
-      publicSetup={publicSetup}
-      onLogin={(session) => { completeLogin(session); setView("erp-modules"); }}
-      onWebsite={() => setView("public")}
-    />
-  ) : view === "portal" ? (
-    <PortalPage
-      role={role}
-      account={account}
-      publicSetup={publicSetup}
-      onLogin={(session) => completeLogin(session)}
-      onLogout={logout}
-      onAdmin={() => openPortal("Admin")}
-      onWebsite={() => setView("public")}
-    />
-  ) : view === "erp-modules" && erpAuthenticated ? (
-    <>
-      <ModuleLauncher
-        account={account}
-        erpContext={erpContext}
-        myPermissions={myPermissions}
-        activeBranch={activeBranch}
-        uiLang={uiLang}
-        onToggleLang={toggleUiLang}
-        onOpenWizard={() => setShowWizard(true)}
-        onContextChanged={refreshErpContext}
-        onChangeBranch={changeBranch}
-        onSelect={(moduleId, screenLabel = "") => {
-          setInitialScreenLabel(screenLabel);
-          setView(`erp:${moduleId}`);
-        }}
-        onLogout={logout}
-      />
-      {showWizard && (
-        <SetupWizardModal
-          apiFetch={apiFetch}
-          readApiResponse={readApiResponse}
-          apiBaseUrl={API_BASE_URL}
+  return (
+    <UiLangContext.Provider value={{ uiLang, hindiTyping, toggleUiLang, toggleHindiTyping }}>
+      {view === "public" ? (
+        <>
+          <PublicSite
+            publicSetup={publicSetup}
+            onDashboard={() => openPortal("Admin")}
+            onApply={() => setShowAdmission(true)}
+            onRole={openPortal}
+          />
+          {showAdmission && <AdmissionModal publicSetup={publicSetup} onClose={() => setShowAdmission(false)} />}
+        </>
+      ) : view === "erp-login" ? (
+        <ErpLoginPage
+          expectedRole="Administrator"
+          publicSetup={publicSetup}
+          onLogin={(session) => { completeLogin(session); setView("erp-modules"); }}
+          onWebsite={() => setView("public")}
+        />
+      ) : view === "portal" ? (
+        <PortalPage
+          role={role}
+          account={account}
+          publicSetup={publicSetup}
+          onLogin={(session) => completeLogin(session)}
+          onLogout={logout}
+          onAdmin={() => openPortal("Admin")}
+          onWebsite={() => setView("public")}
+        />
+      ) : view === "erp-modules" && erpAuthenticated ? (
+        <>
+          <ModuleLauncher
+            account={account}
+            erpContext={erpContext}
+            myPermissions={myPermissions}
+            activeBranch={activeBranch}
+            uiLang={uiLang}
+            hindiTyping={hindiTyping}
+            onToggleLang={toggleUiLang}
+            onToggleHindiTyping={toggleHindiTyping}
+            onOpenWizard={() => setShowWizard(true)}
+            onContextChanged={refreshErpContext}
+            onChangeBranch={changeBranch}
+            onSelect={(moduleId, screenLabel = "") => {
+              setInitialScreenLabel(screenLabel);
+              setView(`erp:${moduleId}`);
+            }}
+            onLogout={logout}
+          />
+          {showWizard && (
+            <SetupWizardModal
+              apiFetch={apiFetch}
+              readApiResponse={readApiResponse}
+              apiBaseUrl={API_BASE_URL}
+              erpContext={erpContext}
+              uiLang={uiLang}
+              hindiTyping={hindiTyping}
+              onRefreshContext={refreshErpContext}
+              onCompleted={() => {
+                window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
+                setShowWizard(false);
+                refreshErpContext();
+              }}
+              onSkip={() => {
+                window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
+                setShowWizard(false);
+              }}
+              onOpenStaff={() => {
+                window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
+                setShowWizard(false);
+                setInitialScreenLabel("Staff & teachers");
+                setView("erp:hrms");
+              }}
+            />
+          )}
+        </>
+      ) : view.startsWith("erp:") && erpAuthenticated ? (
+        <ErpWorkspace
+          moduleId={view.slice(4)}
+          initialScreenLabel={initialScreenLabel}
+          account={account}
           erpContext={erpContext}
+          myPermissions={myPermissions}
+          activeBranch={activeBranch}
           uiLang={uiLang}
-          onRefreshContext={refreshErpContext}
-          onCompleted={() => {
-            window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
-            setShowWizard(false);
-            refreshErpContext();
+          hindiTyping={hindiTyping}
+          onToggleLang={toggleUiLang}
+          onToggleHindiTyping={toggleHindiTyping}
+          onOpenWizard={() => setShowWizard(true)}
+          onChangeBranch={changeBranch}
+          onContextChanged={refreshErpContext}
+          onNavigateScreen={(moduleId, screenLabel = "") => {
+            setInitialScreenLabel(screenLabel);
+            setView(`erp:${moduleId}`);
           }}
-          onSkip={() => {
-            window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
-            setShowWizard(false);
-          }}
-          onOpenStaff={() => {
-            window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
-            setShowWizard(false);
-            setInitialScreenLabel("Staff & teachers");
+          onOpenVerifyTeachers={() => {
+            setInitialScreenLabel("Verify teachers");
             setView("erp:hrms");
           }}
+          onSelectModule={() => {
+            setInitialScreenLabel("");
+            setView("erp-modules");
+          }}
+          onLogout={logout}
         />
+      ) : (
+        <>
+          <PublicSite
+            publicSetup={publicSetup}
+            onDashboard={() => openPortal("Admin")}
+            onApply={() => setShowAdmission(true)}
+            onRole={openPortal}
+          />
+          {showAdmission && <AdmissionModal publicSetup={publicSetup} onClose={() => setShowAdmission(false)} />}
+        </>
       )}
-    </>
-  ) : view.startsWith("erp:") && erpAuthenticated ? (
-    <ErpWorkspace
-      moduleId={view.slice(4)}
-      initialScreenLabel={initialScreenLabel}
-      account={account}
-      erpContext={erpContext}
-      myPermissions={myPermissions}
-      activeBranch={activeBranch}
-      uiLang={uiLang}
-      onToggleLang={toggleUiLang}
-      onOpenWizard={() => setShowWizard(true)}
-      onChangeBranch={changeBranch}
-      onContextChanged={refreshErpContext}
-      onNavigateScreen={(moduleId, screenLabel = "") => {
-        setInitialScreenLabel(screenLabel);
-        setView(`erp:${moduleId}`);
-      }}
-      onOpenVerifyTeachers={() => {
-        setInitialScreenLabel("Verify teachers");
-        setView("erp:hrms");
-      }}
-      onSelectModule={() => {
-        setInitialScreenLabel("");
-        setView("erp-modules");
-      }}
-      onLogout={logout}
-    />
-  ) : (
-    <>
-      <PublicSite
-        publicSetup={publicSetup}
-        onDashboard={() => openPortal("Admin")}
-        onApply={() => setShowAdmission(true)}
-        onRole={openPortal}
-      />
-      {showAdmission && <AdmissionModal publicSetup={publicSetup} onClose={() => setShowAdmission(false)} />}
-    </>
+    </UiLangContext.Provider>
   );
 }
 
@@ -770,7 +806,9 @@ function ModuleLauncher({
   myPermissions,
   activeBranch,
   uiLang = "English",
+  hindiTyping = false,
   onToggleLang,
+  onToggleHindiTyping,
   onOpenWizard,
   onContextChanged,
   onChangeBranch,
@@ -824,11 +862,11 @@ function ModuleLauncher({
       onClick: onOpenWizard,
     });
   }
-  if (account?.role === "Principal" || canReviewApprovals) {
+  if (canReviewApprovals || account?.role === "Principal") {
     roleShortcuts.push({
       key: "approvals",
       label: uiLang === "Hindi" ? `पेंडिंग अप्रूवल (${erpContext?.pendingApprovalsCount || 0})` : `Verify Teachers (${erpContext?.pendingApprovalsCount || 0})`,
-      sub: "Approve or review accounts",
+      sub: uiLang === "Hindi" ? "खाते स्वीकृत या अस्वीकृत करें" : "Approve or review accounts",
       icon: ShieldCheck,
       onClick: () => onSelect("hrms", "Verify teachers"),
     });
@@ -837,8 +875,8 @@ function ModuleLauncher({
     if (account?.role === "Accountant" || account?.role === "Principal" || account?.role === "SuperAdmin") {
       roleShortcuts.push({
         key: "fees",
-        label: uiLang === "Hindi" ? "फीस जमा करें" : "Collect Fee / Receipts",
-        sub: "Quick billing & receipts",
+        label: uiLang === "Hindi" ? "फीस जमा करें व रसीद" : "Collect Fee / Receipts",
+        sub: uiLang === "Hindi" ? "त्वरित बिलिंग व रसीद" : "Quick billing & receipts",
         icon: CreditCard,
         onClick: () => onSelect("finance", "Fee collection & receipts"),
       });
@@ -849,7 +887,7 @@ function ModuleLauncher({
       roleShortcuts.push({
         key: "timetable",
         label: uiLang === "Hindi" ? "टाइमटेबल और होमवर्क" : "Class Timetable & Homework",
-        sub: "Daily class schedule",
+        sub: uiLang === "Hindi" ? "दैनिक कक्षा समय-सारणी" : "Daily class schedule",
         icon: CalendarDays,
         onClick: () => onSelect("lms", account?.role === "Teacher" ? "Homework & assignments" : "Auto timetable builder"),
       });
@@ -859,7 +897,7 @@ function ModuleLauncher({
     roleShortcuts.push({
       key: "permissions",
       label: uiLang === "Hindi" ? "यूज़र अनुमतियाँ (Permissions)" : "User Menu Permissions",
-      sub: "1-click access presets",
+      sub: uiLang === "Hindi" ? "1-क्लिक एक्सेस प्रीसेट" : "1-click access presets",
       icon: KeyRound,
       onClick: () => onSelect("user-management", "Menu permissions"),
     });
@@ -870,15 +908,25 @@ function ModuleLauncher({
       <header className="gateway-header">
         <Brand schoolName={schoolName} logoUrl={erpContext?.school?.logoUrl} />
         <div className="launcher-header-actions">
+          {onToggleHindiTyping && (
+            <button
+              type="button"
+              className={`filter-button ${hindiTyping ? "filter-button-active" : ""}`}
+              onClick={onToggleHindiTyping}
+              title="अंग्रेजी कीबोर्ड से हिन्दी में लिखने के लिए चालू करें (जैसे: rahul + Space = राहुल)"
+            >
+              {hindiTyping ? "अ हिंदी टाइपिंग: चालू" : "अ हिंदी टाइपिंग: बंद"}
+            </button>
+          )}
           {onToggleLang && (
-            <button type="button" className="filter-button" onClick={onToggleLang} title="Switch interface language">
+            <button type="button" className={`filter-button ${uiLang === "Hindi" ? "filter-button-active" : ""}`} onClick={onToggleLang} title="Switch interface language">
               {uiLang === "Hindi" ? "EN / हिं ✓" : "EN / हिं"}
             </button>
           )}
           <label className="branch-switcher-pill" aria-label="Active branch">
             <Building2 size={14} />
             <select value={activeBranch} onChange={(event) => onChangeBranch(event.target.value)}>
-              <option value="ALL">All branches ({branches.length})</option>
+              <option value="ALL">{tr(uiLang, `All branches (${branches.length})`)}</option>
               {branches.map((branch) => (
                 <option key={branch.code || branch.name} value={branch.code || branch.name}>
                   {branch.code ? `${branch.code} · ${branch.name}` : branch.name}
@@ -886,11 +934,11 @@ function ModuleLauncher({
               ))}
             </select>
           </label>
-          <button className="gateway-logout" onClick={onLogout}><LogOut size={15} /> Sign out</button>
+          <button className="gateway-logout" onClick={onLogout}><LogOut size={15} /> {tr(uiLang, "Sign out")}</button>
         </div>
       </header>
       <section className="module-launcher-content">
-        <p className="eyebrow">{(schoolName || "School ERP").toUpperCase()} · {sessionLabel || "Configure Academic Year in School Setup"}</p>
+        <p className="eyebrow">{(schoolName || tr(uiLang, "School ERP")).toUpperCase()} · {sessionLabel || tr(uiLang, "Configure Academic Year in School Setup")}</p>
         <h1>{uiText(uiLang, "chooseModuleTitle")}</h1>
         <p className="welcome-subtitle">{uiText(uiLang, "chooseModuleSub")}</p>
         {canReviewApprovals && erpContext?.pendingApprovalsCount > 0 && (
@@ -901,8 +949,16 @@ function ModuleLauncher({
           >
             <Bell size={16} />
             <span>
-              <strong>{erpContext.pendingApprovalsCount} user{erpContext.pendingApprovalsCount === 1 ? "" : "s"} waiting for approval</strong>
-              <small>Click to open Verify teachers and approve or reject accounts.</small>
+              <strong>
+                {uiLang === "Hindi"
+                  ? `${erpContext.pendingApprovalsCount} उपयोगकर्ता स्वीकृति की प्रतीक्षा में हैं`
+                  : `${erpContext.pendingApprovalsCount} user${erpContext.pendingApprovalsCount === 1 ? "" : "s"} waiting for approval`}
+              </strong>
+              <small>
+                {uiLang === "Hindi"
+                  ? "शिक्षक सत्यापन खोलने और खाते स्वीकृत/अस्वीकृत करने के लिए क्लिक करें।"
+                  : "Click to open Verify teachers and approve or reject accounts."}
+              </small>
             </span>
             <ArrowRight size={16} />
           </button>
@@ -918,11 +974,11 @@ function ModuleLauncher({
                 <div className="role-demo-actions">
                   {!erpContext?.hasDemoData ? (
                     <button type="button" className="filter-button" disabled={demoBusy} onClick={() => handleDemoData("load")}>
-                      <Sparkles size={14} /> {demoBusy ? "Loading demo..." : "Load Sample Demo Data"}
+                      <Sparkles size={14} /> {demoBusy ? tr(uiLang, "Loading demo...") : tr(uiLang, "Load Sample Demo Data")}
                     </button>
                   ) : (
                     <button type="button" className="filter-button" disabled={demoBusy} onClick={() => handleDemoData("clear")}>
-                      <Trash2 size={14} /> {demoBusy ? "Clearing..." : "Clear Demo Data"}
+                      <Trash2 size={14} /> {demoBusy ? tr(uiLang, "Clearing...") : tr(uiLang, "Clear Demo Data")}
                     </button>
                   )}
                 </div>
@@ -948,7 +1004,7 @@ function ModuleLauncher({
         <div className="quick-start-card">
           <div className="quick-start-head">
             <div>
-              <strong>{uiText(uiLang, "quickStartTitle")} ({completedSteps}/{steps.length} ready)</strong>
+              <strong>{uiText(uiLang, "quickStartTitle")} ({completedSteps}/{steps.length} {uiLang === "Hindi" ? "तैयार" : "ready"})</strong>
               <small>{uiText(uiLang, "quickStartSub")}</small>
             </div>
             <div className="quick-start-head-actions">
@@ -958,7 +1014,7 @@ function ModuleLauncher({
                 </button>
               )}
               <button type="button" className="filter-button" onClick={() => setShowAddons((current) => !current)}>
-                {showAddons ? "Hide extra tools" : "Show extra tools (Transport, Library, Hostel)"}
+                {showAddons ? tr(uiLang, "Hide extra tools") : tr(uiLang, "Show extra tools (Transport, Library, Hostel)")}
               </button>
             </div>
           </div>
@@ -973,11 +1029,11 @@ function ModuleLauncher({
                   type="button"
                   className={`quick-step-pill ${step.done ? "quick-step-done" : ""}`}
                   disabled={!stepAllowed}
-                  title={!stepAllowed ? "Permission required to open this screen" : step.label}
+                  title={!stepAllowed ? "Permission required to open this screen" : tr(uiLang, step.label)}
                   onClick={() => stepAllowed && onSelect(step.moduleId, step.screen)}
                 >
                   <span className="quick-step-check">{step.done ? <Check size={13} /> : <ArrowRight size={13} />}</span>
-                  <span>{step.label}</span>
+                  <span>{tr(uiLang, step.label)}</span>
                 </button>
               );
             })}
@@ -995,17 +1051,24 @@ function ModuleLauncher({
               >
                 <span className={`module-card-icon module-card-tone-${index % 7}`}><Icon size={20} /></span>
                 <span className="module-card-copy">
-                  <strong>{module.label} {module.optional && <em className="module-optional-tag">Optional</em>}</strong>
-                  <small>{module.description}</small>
+                  <strong>{tr(uiLang, module.label)} {module.optional && <em className="module-optional-tag">{tr(uiLang, "Optional")}</em>}</strong>
+                  <small>{tr(uiLang, module.description)}</small>
                 </span>
-                {module.disabled ? <span className="module-soon">Coming soon</span> : <ArrowUpRight size={17} className="module-card-arrow" />}
+                {module.disabled ? <span className="module-soon">{tr(uiLang, "Coming soon")}</span> : <ArrowUpRight size={17} className="module-card-arrow" />}
               </button>
             );
           })}
         </div>
-        <div className="launcher-note"><ShieldCheck size={16} /><span>Signed in as <strong>{account?.username || "super_admin"}</strong>. Active view: <strong>{activeBranch === "ALL" ? "All branches" : activeBranch}</strong>.</span></div>
+        <div className="launcher-note">
+          <ShieldCheck size={16} />
+          <span>
+            {uiLang === "Hindi"
+              ? <>लॉगिन: <strong>{account?.username || "super_admin"}</strong> · सक्रिय शाखा: <strong>{activeBranch === "ALL" ? tr(uiLang, "All branches") : activeBranch}</strong></>
+              : <>Signed in as <strong>{account?.username || "super_admin"}</strong>. Active view: <strong>{activeBranch === "ALL" ? "All branches" : activeBranch}</strong>.</>}
+          </span>
+        </div>
       </section>
-      <footer className="gateway-footer"><span>© {new Date().getFullYear()} {schoolName || "School ERP"}</span><span>Choose a module above</span></footer>
+      <footer className="gateway-footer"><span>© {new Date().getFullYear()} {schoolName || tr(uiLang, "School ERP")}</span><span>{tr(uiLang, "Choose a module above")}</span></footer>
     </main>
   );
 }
@@ -1075,6 +1138,7 @@ function DonutChart({ segments, centerValue, centerLabel }) {
 }
 
 function ModuleOverview({ module, navigation, erpContext, activeBranch, onNavigate }) {
+  const { uiLang } = useContext(UiLangContext);
   const [stats, setStats] = useState(null);
   const [hrmsDash, setHrmsDash] = useState(null);
   const [activeDrilldown, setActiveDrilldown] = useState("punched");
@@ -1124,10 +1188,10 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
       : [{ label: "Configured", value: stats?.screensConfigured || 0, color: "#216653" }, { label: "Empty", value: Math.max(0, (stats?.totalScreens || 1) - (stats?.screensConfigured || 0)), color: "#dce5de" }]);
 
   const hrmsCards = hrmsDash ? [
-    { key: "punched", label: "Punched today", value: hrmsDash.punchedCount, note: `Out of ${hrmsDash.totalEmployees} staff · Click to view`, tone: "green" },
-    { key: "present", label: "Present today", value: hrmsDash.presentCount, note: hrmsDash.totalEmployees ? `${Math.round((hrmsDash.presentCount / hrmsDash.totalEmployees) * 100)}% attendance rate` : "Click for punch times", tone: "blue" },
-    { key: "absent", label: "Absent today", value: hrmsDash.absentCount, note: "Not punched in yet · Click to view", tone: "lilac" },
-    { key: "late", label: "Late arrivals", value: hrmsDash.lateCount, note: "Arrived after grace time · Click to view", tone: "peach" },
+    { key: "punched", label: tr(uiLang, "Punched today"), value: hrmsDash.punchedCount, note: uiLang === "Hindi" ? `कुल ${hrmsDash.totalEmployees} में से · देखने के लिए क्लिक करें` : `Out of ${hrmsDash.totalEmployees} staff · Click to view`, tone: "green" },
+    { key: "present", label: tr(uiLang, "Present today"), value: hrmsDash.presentCount, note: hrmsDash.totalEmployees ? `${Math.round((hrmsDash.presentCount / hrmsDash.totalEmployees) * 100)}% ${uiLang === "Hindi" ? "उपस्थिति दर" : "attendance rate"}` : "Click for punch times", tone: "blue" },
+    { key: "absent", label: tr(uiLang, "Absent today"), value: hrmsDash.absentCount, note: uiLang === "Hindi" ? "अभी तक पंच नहीं · देखने के लिए क्लिक करें" : "Not punched in yet · Click to view", tone: "lilac" },
+    { key: "late", label: tr(uiLang, "Late arrivals"), value: hrmsDash.lateCount, note: uiLang === "Hindi" ? "निर्धारित समय के बाद · देखने के लिए क्लिक करें" : "Arrived after grace time · Click to view", tone: "peach" },
   ] : [];
 
   const maxWeekly = Math.max(1, ...(hrmsDash?.weeklyTrend || []).map((day) => day.present + day.absent));
@@ -1136,17 +1200,19 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
     <>
       <div className="welcome-row">
         <div>
-          <p className="eyebrow">{schoolName.toUpperCase()} · {module.label.toUpperCase()} DASHBOARD</p>
-          <h1>{module.label} overview</h1>
+          <p className="eyebrow">{schoolName.toUpperCase()} · {tr(uiLang, module.label).toUpperCase()}</p>
+          <h1>{tr(uiLang, `${module.label} overview`)}</h1>
           <p className="welcome-subtitle">
-            {activeBranch === "ALL" ? "Viewing all branches." : `Active branch: ${activeBranch}.`} Live summary, charts, and quick actions.
+            {uiLang === "Hindi"
+              ? `${activeBranch === "ALL" ? "सभी शाखाएँ दिख रही हैं।" : `सक्रिय शाखा: ${activeBranch}।`} लाइव सारांश, चार्ट व त्वरित कार्य।`
+              : `${activeBranch === "ALL" ? "Viewing all branches." : `Active branch: ${activeBranch}.`} Live summary, charts, and quick actions.`}
           </p>
         </div>
         <div className="welcome-actions">
-          <button className="button button-outline" onClick={loadDashboard}><RefreshCw size={14} /> Refresh</button>
+          <button className="button button-outline" onClick={loadDashboard}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button>
           {isHrms && (
             <button className="button button-primary" onClick={() => onNavigate("Staff attendance history")}>
-              <Clock3 size={15} /> Staff attendance history
+              <Clock3 size={15} /> {tr(uiLang, "Staff attendance history")}
             </button>
           )}
         </div>
@@ -1189,20 +1255,20 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
           <section className="panel hrms-drilldown-panel">
             <div className="panel-heading">
               <div>
-                <p className="eyebrow">TODAY ({hrmsDash.date}) · CLICKABLE ATTENDANCE DETAILS</p>
+                <p className="eyebrow">{uiLang === "Hindi" ? `आज (${hrmsDash.date}) · क्लिक करके विवरण देखें` : `TODAY (${hrmsDash.date}) · CLICKABLE ATTENDANCE DETAILS`}</p>
                 <h2>
-                  {activeDrilldown === "punched" && `Employees who punched today (${hrmsDash.punchedEmployees.length})`}
-                  {activeDrilldown === "present" && `Present employees today (${hrmsDash.punchedEmployees.length})`}
-                  {activeDrilldown === "absent" && `Absent employees today (${hrmsDash.absentEmployees.length})`}
-                  {activeDrilldown === "late" && `Late arrivals today (${hrmsDash.lateEmployees.length})`}
+                  {activeDrilldown === "punched" && (uiLang === "Hindi" ? `आज पंच करने वाले कर्मचारी (${hrmsDash.punchedEmployees.length})` : `Employees who punched today (${hrmsDash.punchedEmployees.length})`)}
+                  {activeDrilldown === "present" && (uiLang === "Hindi" ? `आज उपस्थित कर्मचारी (${hrmsDash.punchedEmployees.length})` : `Present employees today (${hrmsDash.punchedEmployees.length})`)}
+                  {activeDrilldown === "absent" && (uiLang === "Hindi" ? `आज अनुपस्थित कर्मचारी (${hrmsDash.absentEmployees.length})` : `Absent employees today (${hrmsDash.absentEmployees.length})`)}
+                  {activeDrilldown === "late" && (uiLang === "Hindi" ? `देरी से आने वाले (${hrmsDash.lateEmployees.length})` : `Late arrivals today (${hrmsDash.lateEmployees.length})`)}
                 </h2>
               </div>
               <div className="drilldown-tabs">
                 {[
-                  ["punched", `Punched (${hrmsDash.punchedCount})`],
-                  ["present", `Present (${hrmsDash.presentCount})`],
-                  ["absent", `Absent (${hrmsDash.absentCount})`],
-                  ["late", `Late (${hrmsDash.lateCount})`],
+                  ["punched", `${uiLang === "Hindi" ? "पंच" : "Punched"} (${hrmsDash.punchedCount})`],
+                  ["present", `${uiLang === "Hindi" ? "उपस्थित" : "Present"} (${hrmsDash.presentCount})`],
+                  ["absent", `${uiLang === "Hindi" ? "अनुपस्थित" : "Absent"} (${hrmsDash.absentCount})`],
+                  ["late", `${uiLang === "Hindi" ? "देरी" : "Late"} (${hrmsDash.lateCount})`],
                 ].map(([key, label]) => (
                   <button
                     key={key}
@@ -1218,38 +1284,38 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
             <div className="table-scroll">
               {activeDrilldown === "absent" ? (
                 <table>
-                  <thead><tr><th>EMPLOYEE</th><th>ROLE</th><th>BRANCH</th><th>STATUS</th></tr></thead>
+                  <thead><tr><th>{tr(uiLang, "Employee").toUpperCase()}</th><th>{tr(uiLang, "Roles").toUpperCase()}</th><th>{tr(uiLang, "Branch").toUpperCase()}</th><th>{tr(uiLang, "Status").toUpperCase()}</th></tr></thead>
                   <tbody>
                     {hrmsDash.absentEmployees.map((emp) => (
                       <tr key={emp.accountId}>
                         <td><strong className="record-title">{emp.displayName}</strong></td>
                         <td>{emp.role}</td>
                         <td>{emp.branchCode || "Default"}</td>
-                        <td><span className="badge badge-amber"><i />Absent today</span></td>
+                        <td><span className="badge badge-amber"><i />{tr(uiLang, "Absent today")}</span></td>
                       </tr>
                     ))}
-                    {!hrmsDash.absentEmployees.length && <tr><td className="empty-row" colSpan="4">All staff members have punched in today.</td></tr>}
+                    {!hrmsDash.absentEmployees.length && <tr><td className="empty-row" colSpan="4">{uiLang === "Hindi" ? "आज सभी कर्मचारियों ने पंच कर दिया है।" : "All staff members have punched in today."}</td></tr>}
                   </tbody>
                 </table>
               ) : (
                 <table>
-                  <thead><tr><th>EMPLOYEE</th><th>PUNCH IN</th><th>PUNCH OUT</th><th>LATE STATUS</th><th>BRANCH</th></tr></thead>
+                  <thead><tr><th>{tr(uiLang, "Employee").toUpperCase()}</th><th>{tr(uiLang, "Punch in").toUpperCase()}</th><th>{tr(uiLang, "Punch out").toUpperCase()}</th><th>{tr(uiLang, "Late arrival").toUpperCase()}</th><th>{tr(uiLang, "Branch").toUpperCase()}</th></tr></thead>
                   <tbody>
                     {(activeDrilldown === "late" ? hrmsDash.lateEmployees : hrmsDash.punchedEmployees).map((row) => (
                       <tr key={row.id}>
                         <td><strong className="record-title">{row.teacherName}</strong></td>
                         <td>{formatPunchTime(row.checkInAt)}</td>
-                        <td>{row.checkOutAt ? formatPunchTime(row.checkOutAt) : "Not checked out"}</td>
+                        <td>{row.checkOutAt ? formatPunchTime(row.checkOutAt) : (uiLang === "Hindi" ? "चेक-आउट बाकी" : "Not checked out")}</td>
                         <td>
                           {row.lateMinutes > 0
-                            ? <span className="badge badge-amber"><i />{row.lateMinutes} min late</span>
-                            : <span className="badge badge-green"><i />On time</span>}
+                            ? <span className="badge badge-amber"><i />{row.lateMinutes} {uiLang === "Hindi" ? "मिनट देरी" : "min late"}</span>
+                            : <span className="badge badge-green"><i />{tr(uiLang, "On time")}</span>}
                         </td>
                         <td>{row.branchCode || "school"}</td>
                       </tr>
                     ))}
                     {!(activeDrilldown === "late" ? hrmsDash.lateEmployees : hrmsDash.punchedEmployees).length && (
-                      <tr><td className="empty-row" colSpan="5">{activeDrilldown === "late" ? "No late arrivals today." : "No punches recorded today yet."}</td></tr>
+                      <tr><td className="empty-row" colSpan="5">{uiLang === "Hindi" ? "कोई उपस्थिति रिकॉर्ड नहीं मिला।" : (activeDrilldown === "late" ? "No late arrivals today." : "No punches recorded today yet.")}</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -1291,16 +1357,16 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
       ) : (
         <>
           <section className="stats-grid">
-            <StatCard label="Total records" value={loading ? "…" : String(stats?.totalRecords ?? 0)} note={`Across ${module.label}`} icon={menuIcons[module.icon] ?? BookOpen} tone="green" trend="up" />
-            <StatCard label="Active / approved" value={loading ? "…" : String(stats?.activeCount ?? 0)} note="Ready in system" icon={Check} tone="blue" trend="neutral" />
-            <StatCard label="Pending / new" value={loading ? "…" : String(stats?.pendingCount ?? 0)} note="Waiting action" icon={Clock3} tone="peach" trend="neutral" />
-            <StatCard label="Active screens" value={loading ? "…" : `${stats?.screensConfigured ?? 0}/${stats?.totalScreens ?? pages.length}`} note="Screens with data" icon={LayoutDashboard} tone="lilac" trend="up" />
+            <StatCard label={tr(uiLang, "Total records")} value={loading ? "…" : String(stats?.totalRecords ?? 0)} note={tr(uiLang, module.label)} icon={menuIcons[module.icon] ?? BookOpen} tone="green" trend="up" />
+            <StatCard label={uiLang === "Hindi" ? "सक्रिय / स्वीकृत" : "Active / approved"} value={loading ? "…" : String(stats?.activeCount ?? 0)} note={uiLang === "Hindi" ? "सिस्टम में तैयार" : "Ready in system"} icon={Check} tone="blue" trend="neutral" />
+            <StatCard label={uiLang === "Hindi" ? "लंबित / नए" : "Pending / new"} value={loading ? "…" : String(stats?.pendingCount ?? 0)} note={uiLang === "Hindi" ? "कार्रवाई प्रतीक्षित" : "Waiting action"} icon={Clock3} tone="peach" trend="neutral" />
+            <StatCard label={uiLang === "Hindi" ? "सक्रिय स्क्रीन" : "Active screens"} value={loading ? "…" : `${stats?.screensConfigured ?? 0}/${stats?.totalScreens ?? pages.length}`} note={uiLang === "Hindi" ? "डेटा सहित स्क्रीन" : "Screens with data"} icon={LayoutDashboard} tone="lilac" trend="up" />
           </section>
 
           <section className="dashboard-grid">
             <div className="panel">
               <div className="panel-heading">
-                <div><p className="eyebrow">MODULE ANALYTICS</p><h2>{module.label} records by area</h2></div>
+                <div><p className="eyebrow">{uiLang === "Hindi" ? "मॉड्यूल विश्लेषण" : "MODULE ANALYTICS"}</p><h2>{uiLang === "Hindi" ? `${tr(uiLang, module.label)} — रिकॉर्ड विवरण` : `${module.label} records by area`}</h2></div>
               </div>
               <div className="module-bar-chart">
                 {series.map((bar, idx) => (
@@ -1316,26 +1382,26 @@ function ModuleOverview({ module, navigation, erpContext, activeBranch, onNaviga
                         }}
                       />
                     </div>
-                    <span className="mod-bar-label" title={bar.label}>{bar.label}</span>
+                    <span className="mod-bar-label" title={tr(uiLang, bar.label)}>{tr(uiLang, bar.label)}</span>
                   </div>
                 ))}
               </div>
             </div>
             <div className="panel">
               <div className="panel-heading">
-                <div><p className="eyebrow">DISTRIBUTION</p><h2>Status breakdown</h2></div>
+                <div><p className="eyebrow">{uiLang === "Hindi" ? "विभाजन" : "DISTRIBUTION"}</p><h2>{uiLang === "Hindi" ? "स्थिति विवरण" : "Status breakdown"}</h2></div>
               </div>
               <DonutChart
-                segments={donutSegments}
+                segments={donutSegments.map((seg) => ({ ...seg, label: tr(uiLang, seg.label) }))}
                 centerValue={String(stats?.totalRecords ?? 0)}
-                centerLabel="Records"
+                centerLabel={uiLang === "Hindi" ? "रिकॉर्ड" : "Records"}
               />
             </div>
           </section>
 
           {stats?.recent?.length > 0 && (
             <section className="panel recent-activity-panel">
-              <div className="panel-heading"><div><p className="eyebrow">RECENT UPDATES</p><h2>Latest records in {module.label}</h2></div></div>
+              <div className="panel-heading"><div><p className="eyebrow">{uiLang === "Hindi" ? "ताज़ा अपडेट" : "RECENT UPDATES"}</p><h2>{uiLang === "Hindi" ? `${tr(uiLang, module.label)} के नवीनतम रिकॉर्ड` : `Latest records in ${module.label}`}</h2></div></div>
               <div className="recent-list">
                 {stats.recent.map((item) => (
                   <div key={item.id} className="recent-row">
@@ -1360,7 +1426,9 @@ function ErpWorkspace({
   myPermissions,
   activeBranch,
   uiLang = "English",
+  hindiTyping = false,
   onToggleLang,
+  onToggleHindiTyping,
   onOpenWizard,
   onChangeBranch,
   onContextChanged,
@@ -1408,13 +1476,13 @@ function ErpWorkspace({
         </div>
         <button className="school-switcher" onClick={onSelectModule}>
           <span className="school-monogram">{(schoolName || "S").slice(0, 1).toUpperCase()}</span>
-          <span className="switcher-copy"><strong>{module?.label ?? (schoolName || "School ERP")}</strong><small>{schoolName || "School ERP"} · {sessionLabel || "Setup pending"}</small></span>
+          <span className="switcher-copy"><strong>{tr(uiLang, module?.label ?? "School ERP")}</strong><small>{schoolName || tr(uiLang, "School ERP")} · {sessionLabel || tr(uiLang, "Setup pending")}</small></span>
           <ChevronDown size={15} />
         </button>
         <div className="nav-scroll">
           {navigation.map((group) => (
             <div className="nav-group" key={group.label}>
-              <p className="nav-label">{group.label}</p>
+              <p className="nav-label">{tr(uiLang, group.label)}</p>
               {group.items.map((item) => (
                 <SidebarMenuItem
                   key={item.id ?? item.label}
@@ -1429,15 +1497,15 @@ function ErpWorkspace({
           ))}
         </div>
         <div className="sidebar-bottom">
-          <button className="nav-item" onClick={onSelectModule}><LayoutDashboard size={17} /><span>All modules</span></button>
+          <button className="nav-item" onClick={onSelectModule}><LayoutDashboard size={17} /><span>{tr(uiLang, "All modules")}</span></button>
           <div className="sidebar-help">
             <span className="help-icon"><CircleHelp size={17} /></span>
-            <div><strong>Need a hand?</strong><small>School ERP support</small></div>
+            <div><strong>{tr(uiLang, "Need a hand?")}</strong><small>{tr(uiLang, "School ERP support")}</small></div>
             <ArrowUpRight size={15} />
           </div>
           <button className="profile-button" onClick={onLogout}>
             <span className="avatar avatar-admin">{(account?.displayName || account?.username || "SA").slice(0, 2).toUpperCase()}</span>
-            <span className="profile-copy"><strong>{account?.username || "super_admin"}</strong><small>{account?.role || "Administrator"} · Sign out</small></span>
+            <span className="profile-copy"><strong>{account?.username || "super_admin"}</strong><small>{account?.role || "Administrator"} · {tr(uiLang, "Sign out")}</small></span>
             <LogOut size={16} />
           </button>
         </div>
@@ -1455,19 +1523,29 @@ function ErpWorkspace({
             >
               <Menu size={19} />
             </button>
-            <span>{module?.label ?? "ERP"}</span>
+            <span>{tr(uiLang, module?.label ?? "ERP")}</span>
             <ChevronRight size={14} />
-            <strong>{active === "Dashboard" ? "Overview" : active}</strong>
+            <strong>{active === "Dashboard" ? tr(uiLang, "Overview") : tr(uiLang, active)}</strong>
           </div>
           <div className="top-actions">
+            {onToggleHindiTyping && (
+              <button
+                type="button"
+                className={`filter-button ${hindiTyping ? "filter-button-active" : ""}`}
+                onClick={onToggleHindiTyping}
+                title="अंग्रेजी कीबोर्ड से हिन्दी में लिखने के लिए चालू करें (जैसे: rahul + Space = राहुल)"
+              >
+                {hindiTyping ? "अ हिंदी टाइपिंग: चालू" : "अ हिंदी टाइपिंग: बंद"}
+              </button>
+            )}
             {onToggleLang && (
-              <button type="button" className="filter-button" onClick={onToggleLang} title="Switch interface language">
+              <button type="button" className={`filter-button ${uiLang === "Hindi" ? "filter-button-active" : ""}`} onClick={onToggleLang} title="Switch interface language">
                 {uiLang === "Hindi" ? "EN / हिं ✓" : "EN / हिं"}
               </button>
             )}
             {moduleId === "setup" && onOpenWizard && (
               <button type="button" className="filter-button" onClick={onOpenWizard}>
-                <Sparkles size={14} /> Setup Wizard
+                <Sparkles size={14} /> {tr(uiLang, "Setup Wizard")}
               </button>
             )}
             {canReviewApprovals && erpContext?.pendingApprovalsCount > 0 && (
@@ -1476,13 +1554,13 @@ function ErpWorkspace({
                 className="approval-topbar-pill"
                 onClick={() => (moduleId === "hrms" ? selectNavigationItem("Verify teachers") : onOpenVerifyTeachers?.())}
               >
-                <Bell size={14} /> {erpContext.pendingApprovalsCount} waiting approval
+                <Bell size={14} /> {erpContext.pendingApprovalsCount} {uiLang === "Hindi" ? "स्वीकृति बाकी" : "waiting approval"}
               </button>
             )}
             <label className="branch-switcher-pill" aria-label="Switch branch">
               <Building2 size={14} />
               <select value={activeBranch} onChange={(event) => onChangeBranch(event.target.value)}>
-                <option value="ALL">All branches</option>
+                <option value="ALL">{tr(uiLang, "All branches")}</option>
                 {branches.map((branch) => (
                   <option key={branch.code || branch.name} value={branch.code || branch.name}>
                     {branch.code ? `${branch.code} · ${branch.name}` : branch.name}
@@ -1490,9 +1568,9 @@ function ErpWorkspace({
                 ))}
               </select>
             </label>
-            <button className="public-switch" onClick={onSelectModule}><LayoutDashboard size={15} /> All modules</button>
+            <button className="public-switch" onClick={onSelectModule}><LayoutDashboard size={15} /> {tr(uiLang, "All modules")}</button>
             <span className="top-divider" />
-            <button className="public-switch" onClick={onLogout}><LogOut size={15} /> Sign out</button>
+            <button className="public-switch" onClick={onLogout}><LogOut size={15} /> {tr(uiLang, "Sign out")}</button>
           </div>
         </header>
         <div className="page-content">
@@ -1512,7 +1590,7 @@ function ErpWorkspace({
               onNavigateScreen={onNavigateScreen}
             />
           )}
-          <footer className="app-footer"><span>© {new Date().getFullYear()} {schoolName || "School ERP"}</span><span>{module?.label} · {activeBranch === "ALL" ? "All branches" : activeBranch} <Sparkles size={13} /></span></footer>
+          <footer className="app-footer"><span>© {new Date().getFullYear()} {schoolName || tr(uiLang, "School ERP")}</span><span>{tr(uiLang, module?.label || "")} · {activeBranch === "ALL" ? tr(uiLang, "All branches") : activeBranch} <Sparkles size={13} /></span></footer>
         </div>
       </main>
     </div>
@@ -1644,6 +1722,7 @@ function resolveFieldOptions(field, dynamicOptions) {
 }
 
 function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged, onNavigateScreen }) {
+  const { uiLang } = useContext(UiLangContext);
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -1779,21 +1858,21 @@ function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, on
   return (
     <>
       <div className="page-title-row setup-title-row">
-        <div><p className="eyebrow">ERP CONFIGURATION · {module.label.toUpperCase()}</p><h1>{module.label}</h1><p className="welcome-subtitle">Configure organization, academics, and system-wide defaults for your school.</p></div>
+        <div><p className="eyebrow">{uiLang === "Hindi" ? "ईआरपी सेटअप" : "ERP CONFIGURATION"} · {tr(uiLang, module.label).toUpperCase()}</p><h1>{tr(uiLang, module.label)}</h1><p className="welcome-subtitle">{uiLang === "Hindi" ? "अपने स्कूल के लिए संगठन, शैक्षणिक सत्र व सिस्टम नियम सेट करें।" : "Configure organization, academics, and system-wide defaults for your school."}</p></div>
         <div className="welcome-actions">
           {visibleRecords.length > 0 && (
             <button
               type="button"
               className="button button-outline"
               disabled={!perms.canExport}
-              title={!perms.canExport ? "View only — Export permission required" : "Export CSV"}
+              title={!perms.canExport ? "View only — Export permission required" : tr(uiLang, "Export CSV")}
               onClick={() => perms.canExport && exportRowsToCsv(
                 `${module.id}.csv`,
-                [...module.fields.map((f) => f.label), "Updated"],
+                [...module.fields.map((f) => tr(uiLang, f.label)), tr(uiLang, "Updated")],
                 visibleRecords.map((r) => [...module.fields.map((f) => r.fields[f.name] ?? ""), r.updatedAtUtc || ""]),
               )}
             >
-              <Download size={14} /> Export CSV
+              <Download size={14} /> {tr(uiLang, "Export CSV")}
             </button>
           )}
           <button
@@ -1803,32 +1882,32 @@ function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, on
             title={!perms.canCreate ? "View only — Create permission required" : ""}
             onClick={startCreate}
           >
-            <Plus size={15} /> Add {module.label.toLowerCase()}
+            <Plus size={15} /> {tr(uiLang, `Add ${module.label.toLowerCase()}`)}
           </button>
         </div>
       </div>
-      <div className="setup-context-bar"><span className="setup-context-icon"><Settings size={16} /></span><div><strong>Simple school setup</strong><small>Complete School & branches first, then Academic year & classes, then Holidays & defaults.</small></div><span className="setup-record-count">{records.length} saved</span><button className="icon-button" onClick={loadRecords} aria-label="Refresh setup records"><RefreshCw size={15} /></button></div>
+      <div className="setup-context-bar"><span className="setup-context-icon"><Settings size={16} /></span><div><strong>{uiLang === "Hindi" ? "सरल स्कूल सेटअप" : "Simple school setup"}</strong><small>{uiLang === "Hindi" ? "पहले स्कूल व शाखाएँ, फिर शैक्षणिक वर्ष व कक्षाएँ, फिर अवकाश व डिफ़ॉल्ट नियम भरें।" : "Complete School & branches first, then Academic year & classes, then Holidays & defaults."}</small></div><span className="setup-record-count">{tr(uiLang, `${records.length} saved`)}</span><button className="icon-button" onClick={loadRecords} aria-label="Refresh setup records"><RefreshCw size={15} /></button></div>
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       {formOpen && (editingId ? perms.canEdit : perms.canCreate) && (
         <form className="panel erp-record-form setup-form" onSubmit={saveRecord}>
-          <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE CONFIGURATION" : "NEW CONFIGURATION"}</p><h2>{editingId ? `Edit ${module.label.toLowerCase()}` : module.label}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
+          <div className="panel-heading"><div><p className="eyebrow">{editingId ? (uiLang === "Hindi" ? "सेटिंग अपडेट करें" : "UPDATE CONFIGURATION") : (uiLang === "Hindi" ? "नई सेटिंग" : "NEW CONFIGURATION")}</p><h2>{editingId ? tr(uiLang, `Edit ${module.label.toLowerCase()}`) : tr(uiLang, module.label)}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
           <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} onNavigateScreen={onNavigateScreen} />)}</div>
-          {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Uploaded school logo is stored securely in MongoDB GridFS.</p>}
+          {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">{uiLang === "Hindi" ? "अपलोड किया गया स्कूल लोगो MongoDB में सुरक्षित सहेजा जाता है।" : "Uploaded school logo is stored securely in MongoDB GridFS."}</p>}
           {error && <div className="form-error" role="alert">{error}</div>}
-          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms.canEdit : !perms.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
+          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>{tr(uiLang, "Cancel")}</button><button className="button button-primary" disabled={saving || (editingId ? !perms.canEdit : !perms.canCreate)}>{saving ? tr(uiLang, "Saving...") : editingId ? tr(uiLang, "Save changes") : tr(uiLang, "Save configuration")}</button></div>
         </form>
       )}
       <div className="panel table-panel setup-records-panel">
-        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Configurations <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
-        <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">{uiLang === "Hindi" ? "सेटिंग्स" : "Configurations"} <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={tr(uiLang, `Search ${module.label.toLowerCase()}...`)} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">{tr(uiLang, "Rows")}<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button></div></div>
+        <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{tr(uiLang, field.label).toUpperCase()}</th>)}<th>{tr(uiLang, "Updated").toUpperCase()}</th><th /></tr></thead><tbody>
           {pagedRecords.map((record) => {
             const lockedRole = module.id === "roles-permissions"
               && (record.fields.isSystemRole === "true" || record.fields.roleCode === "SUPER_ADM");
-            return <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{field.type === "file" && record.fields[field.name]?.startsWith("/api/setup/files/") ? <img src={`${API_BASE_URL}${record.fields[field.name]}`} alt={field.label} className="setup-logo-thumb" /> : index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td>{lockedRole ? <span className="rbac-lock-badge"><ShieldCheck size={13} /> Locked</span> : <div className="record-row-actions"><button type="button" className="row-more" disabled={!perms.canEdit} title={!perms.canEdit ? "View only — Edit permission required" : `Edit ${record.title}`} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms.canDelete} title={!perms.canDelete ? "View only — Delete permission required" : `Delete ${record.title}`} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div>}</td></tr>;
+            return <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{field.type === "file" && record.fields[field.name]?.startsWith("/api/setup/files/") ? <img src={`${API_BASE_URL}${record.fields[field.name]}`} alt={tr(uiLang, field.label)} className="setup-logo-thumb" /> : index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td>{lockedRole ? <span className="rbac-lock-badge"><ShieldCheck size={13} /> {tr(uiLang, "Locked")}</span> : <div className="record-row-actions"><button type="button" className="row-more" disabled={!perms.canEdit} title={!perms.canEdit ? "View only — Edit permission required" : tr(uiLang, "Edit")} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms.canDelete} title={!perms.canDelete ? "View only — Delete permission required" : tr(uiLang, "Delete")} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div>}</td></tr>;
           })}
-          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No configurations match your search." : "No configurations yet. Add the first one to get started."}</td></tr>}
-          {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading setup configurations…</td></tr>}
+          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? (uiLang === "Hindi" ? "खोज के अनुसार कोई सेटिंग नहीं मिली।" : "No configurations match your search.") : (uiLang === "Hindi" ? "अभी कोई सेटिंग नहीं है। शुरू करने के लिए पहला रिकॉर्ड जोड़ें।" : "No configurations yet. Add the first one to get started.")}</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>{uiLang === "Hindi" ? "सेटअप डेटा लोड हो रहा है..." : "Loading setup configurations…"}</td></tr>}
         </tbody></table></div>
         <TablePaginationBar totalCount={visibleRecords.length} shownCount={pagedRecords.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
       </div>
@@ -1837,11 +1916,15 @@ function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, on
 }
 
 function SetupField({ field, optionsOverride, value, onChange, onNavigateScreen }) {
+  const { uiLang, hindiTyping } = useContext(UiLangContext);
   const options = optionsOverride ?? field.options;
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
+  const canPhonetic = hindiTyping && shouldEnableHindiTypingForField(field.name, field.type);
+  const emitValue = (nextVal) => onChange(canPhonetic && typeof nextVal === "string" ? convertTrailingAsciiWordOnSpace(nextVal) : nextVal);
+
   if (field.type === "toggle") {
-    return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => onChange(value === "true" ? "false" : "true")}><i /></button></label>;
+    return <label className="setup-toggle-field"><span>{tr(uiLang, field.label)}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => onChange(value === "true" ? "false" : "true")}><i /></button></label>;
   }
   if (field.type === "file") {
     const uploadLogo = async (event) => {
@@ -1863,13 +1946,13 @@ function SetupField({ field, optionsOverride, value, onChange, onNavigateScreen 
     return (
       <div className="upload-field-stack">
         <label className="setup-file-field">
-          {field.label}
+          {tr(uiLang, field.label)}
           <input type="file" accept="image/png,image/svg+xml,image/jpeg" onChange={uploadLogo} />
-          <small>{uploading ? "Uploading logo..." : value || "PNG, SVG or JPG image (up to 5 MB)"}</small>
+          <small>{uploading ? (uiLang === "Hindi" ? "लोगो अपलोड हो रहा है..." : "Uploading logo...") : value || (uiLang === "Hindi" ? "PNG, SVG या JPG (अधिकतम 5 MB)" : "PNG, SVG or JPG image (up to 5 MB)")}</small>
         </label>
         {uploadError && <small className="form-error">{uploadError}</small>}
         {value?.startsWith("/api/setup/files/") && (
-          <img src={`${API_BASE_URL}${value}`} alt={field.label} className="setup-logo-preview" />
+          <img src={`${API_BASE_URL}${value}`} alt={tr(uiLang, field.label)} className="setup-logo-preview" />
         )}
       </div>
     );
@@ -1877,29 +1960,40 @@ function SetupField({ field, optionsOverride, value, onChange, onNavigateScreen 
   if (options) {
     const selected = field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "");
     const placeholder = field.setupDriven && !options.length
-      ? "Configure in School Setup first (or type)"
+      ? (uiLang === "Hindi" ? "पहले स्कूल सेटअप में भरें (या यहाँ लिखें)" : "Configure in School Setup first (or type)")
       : field.multiple
-        ? "Choose one or more"
-        : "Select or type";
+        ? (uiLang === "Hindi" ? "एक या अधिक चुनें" : "Choose one or more")
+        : (uiLang === "Hindi" ? "चुनें या टाइप करें" : "Select or type");
     return (
       <label className="setup-field">
-        {field.label}
-        <Autocomplete multiple={Boolean(field.multiple)} freeSolo options={options} noOptionsText={field.setupDriven ? "Not configured in School Setup yet" : "No options"} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} onInputChange={(_, nextValue, reason) => { if (reason === "input" && !field.multiple) onChange(nextValue); }} renderInput={(params) => <TextField {...params} size="small" placeholder={placeholder} />} />
+        {tr(uiLang, field.label)}
+        <Autocomplete
+          multiple={Boolean(field.multiple)}
+          freeSolo
+          options={options}
+          getOptionLabel={(opt) => tr(uiLang, String(opt))}
+          noOptionsText={field.setupDriven ? (uiLang === "Hindi" ? "स्कूल सेटअप में अभी सेट नहीं है" : "Not configured in School Setup yet") : (uiLang === "Hindi" ? "कोई विकल्प नहीं" : "No options")}
+          value={selected}
+          onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")}
+          onInputChange={(_, nextValue, reason) => { if (reason === "input" && !field.multiple) emitValue(nextValue); }}
+          renderInput={(params) => <TextField {...params} size="small" placeholder={placeholder} />}
+        />
         {field.setupDriven && !options.length && onNavigateScreen && (
           <button type="button" className="setup-jump-link" onClick={() => onNavigateScreen("setup", "")}>
-            Go to School Setup →
+            {tr(uiLang, "Go to School Setup →")}
           </button>
         )}
       </label>
     );
   }
   if (field.type === "textarea") {
-    return <label className="setup-field setup-field-wide">{field.label}<textarea required={field.required} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
+    return <label className="setup-field setup-field-wide">{tr(uiLang, field.label)}<textarea required={field.required} value={value ?? ""} onChange={(event) => emitValue(event.target.value)} /></label>;
   }
-  return <label className="setup-field">{field.label}<input type={field.type === "autocomplete" ? "text" : field.type} required={field.required} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
+  return <label className="setup-field">{tr(uiLang, field.label)}<input type={field.type === "autocomplete" ? "text" : field.type} required={field.required} value={value ?? ""} onChange={(event) => emitValue(event.target.value)} /></label>;
 }
 
 function RolePermissionsPage() {
+  const { uiLang } = useContext(UiLangContext);
   const [users, setUsers] = useState([]);
   const [permissionRecords, setPermissionRecords] = useState([]);
   const [permissions, setPermissions] = useState({});
@@ -2118,13 +2212,13 @@ function RolePermissionsPage() {
   return (
     <>
       <div className="page-title-row">
-        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · RBAC</p><h1>User Menu Permissions</h1><p className="welcome-subtitle">Select any approved user, search menus, and apply 1-click presets or fine-tune View / Create / Edit / Delete / Export / Approve access.</p></div>
-        <button className="button button-primary" onClick={saveMatrix} disabled={saving || loading || !selectedUser || !dirtyMenuIds.size}><Check size={15} />{saving ? "Saving matrix..." : "Save permission matrix"}</button>
+        <div><p className="eyebrow">{uiLang === "Hindi" ? "यूज़र व एक्सेस प्रबंधन · RBAC" : "USER & ACCESS MANAGEMENT · RBAC"}</p><h1>{tr(uiLang, "User Menu Permissions")}</h1><p className="welcome-subtitle">{uiLang === "Hindi" ? "किसी भी स्वीकृत यूज़र को चुनें, मेन्यू खोजें और 1-क्लिक प्रीसेट या अलग-अलग अनुमतियाँ सेट करें।" : "Select any approved user, search menus, and apply 1-click presets or fine-tune View / Create / Edit / Delete / Export / Approve access."}</p></div>
+        <button className="button button-primary" onClick={saveMatrix} disabled={saving || loading || !selectedUser || !dirtyMenuIds.size}><Check size={15} />{saving ? tr(uiLang, "Saving matrix...") : tr(uiLang, "Save permission matrix")}</button>
       </div>
-      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Live user menu permissions active</strong><span>Only users approved by the Principal appear below. Selecting a user loads their saved or assigned role permissions across menus.</span></div></div>
+      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>{uiLang === "Hindi" ? "लाइव यूज़र मेन्यू अनुमतियाँ सक्रिय हैं" : "Live user menu permissions active"}</strong><span>{uiLang === "Hindi" ? "यहाँ केवल प्रिंसिपल द्वारा स्वीकृत सक्रिय यूज़र दिखते हैं।" : "Only users approved by the Principal appear below. Selecting a user loads their saved or assigned role permissions across menus."}</span></div></div>
       <section className="panel rbac-filter-panel">
         <label>
-          Selected user
+          {tr(uiLang, "Selected user")}
           <Autocomplete
             options={users}
             value={selectedUser}
@@ -2134,39 +2228,39 @@ function RolePermissionsPage() {
               setSelectedUserId(nextUser?.id || "");
               setNotice("");
             }}
-            noOptionsText="No approved users found"
-            renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select user name..." />}
+            noOptionsText={uiLang === "Hindi" ? "कोई स्वीकृत यूज़र नहीं मिला" : "No approved users found"}
+            renderInput={(params) => <TextField {...params} size="small" placeholder={uiLang === "Hindi" ? "यूज़र नाम खोजें या चुनें..." : "Search or select user name..."} />}
           />
         </label>
         <label>
-          Assigned role
+          {tr(uiLang, "Assigned role")}
           <input
             type="text"
             value={selectedUser?.role || ""}
-            placeholder="Select a user to view role"
+            placeholder={uiLang === "Hindi" ? "रोल देखने के लिए यूज़र चुनें" : "Select a user to view role"}
             readOnly
             disabled
           />
         </label>
         <label>
-          Filter by module
+          {tr(uiLang, "Filter by module")}
           <Autocomplete
             options={moduleFilterOptions}
             disableClearable
             value={moduleFilterOptions.find((entry) => entry.id === selectedModuleId) ?? moduleFilterOptions[0]}
-            getOptionLabel={(option) => option.label}
+            getOptionLabel={(option) => tr(uiLang, option.label)}
             isOptionEqualToValue={(option, value) => option.id === value.id}
             onChange={(_, nextOption) => setSelectedModuleId(nextOption?.id || "all")}
-            renderInput={(params) => <TextField {...params} size="small" placeholder="Filter by module" />}
+            renderInput={(params) => <TextField {...params} size="small" placeholder={tr(uiLang, "Filter by module")} />}
           />
         </label>
         <label>
-          Search menu name
+          {tr(uiLang, "Search menu name")}
           <input
             type="text"
             value={menuSearch}
             onChange={(event) => setMenuSearch(event.target.value)}
-            placeholder="e.g., Fee, Attendance, Library..."
+            placeholder={uiLang === "Hindi" ? "उदा. फीस, उपस्थिति, पुस्तकालय..." : "e.g., Fee, Attendance, Library..."}
           />
         </label>
       </section>
@@ -2174,36 +2268,36 @@ function RolePermissionsPage() {
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       <div className="panel table-panel rbac-matrix-panel">
         <div className="table-toolbar">
-          <div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div>
+          <div className="table-tabs"><button className="table-tab-active">{tr(uiLang, "Menu access matrix")} <span>{allVisibleMenuItems.length}</span></button></div>
           <div className="table-actions rbac-preset-actions">
-            <span className="rbac-preset-label">Quick presets:</span>
-            <button type="button" className="filter-button" onClick={() => setMenusMode(allVisibleMenuItems, "all")} disabled={!selectedUser || !allVisibleMenuItems.length}>Full Access</button>
-            <button type="button" className="filter-button" onClick={() => setMenusMode(allVisibleMenuItems, "staff")} disabled={!selectedUser || !allVisibleMenuItems.length}>Staff (View+Add+Edit)</button>
-            <button type="button" className="filter-button" onClick={setVisibleViewOnly} disabled={!selectedUser || !allVisibleMenuItems.length}>View Only</button>
-            <button type="button" className="filter-button danger-action" onClick={clearVisibleMenus} disabled={!selectedUser || !allVisibleMenuItems.length}>No Access</button>
-            <button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button>
+            <span className="rbac-preset-label">{tr(uiLang, "Quick presets:")}</span>
+            <button type="button" className="filter-button" onClick={() => setMenusMode(allVisibleMenuItems, "all")} disabled={!selectedUser || !allVisibleMenuItems.length}>{tr(uiLang, "Full Access")}</button>
+            <button type="button" className="filter-button" onClick={() => setMenusMode(allVisibleMenuItems, "staff")} disabled={!selectedUser || !allVisibleMenuItems.length}>{tr(uiLang, "Staff (View+Add+Edit)")}</button>
+            <button type="button" className="filter-button" onClick={setVisibleViewOnly} disabled={!selectedUser || !allVisibleMenuItems.length}>{tr(uiLang, "View Only")}</button>
+            <button type="button" className="filter-button danger-action" onClick={clearVisibleMenus} disabled={!selectedUser || !allVisibleMenuItems.length}>{tr(uiLang, "No Access")}</button>
+            <button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button>
           </div>
         </div>
-        <div className="table-scroll"><table><thead><tr><th>MODULE / MENU NAME</th>{actions.map(([, label]) => <th className="rbac-action-heading" key={label}>{label.toUpperCase()}</th>)}</tr></thead><tbody>
+        <div className="table-scroll"><table><thead><tr><th>{uiLang === "Hindi" ? "मॉड्यूल / मेन्यू का नाम" : "MODULE / MENU NAME"}</th>{actions.map(([, label]) => <th className="rbac-action-heading" key={label}>{tr(uiLang, label).toUpperCase()}</th>)}</tr></thead><tbody>
           {visibleModules.map((module) => (
             <Fragment key={module.id}>
               <tr className="rbac-module-row">
                 <td colSpan={actions.length + 1}>
                   <div className="rbac-module-header">
-                    <span>{module.label}</span>
+                    <span>{tr(uiLang, module.label)}</span>
                     <div className="rbac-module-quick-actions">
-                      <button type="button" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "all")}>Select all</button>
-                      <button type="button" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "view")}>View only</button>
-                      <button type="button" className="danger-action" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "none")}>Remove module</button>
+                      <button type="button" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "all")}>{uiLang === "Hindi" ? "सभी चुनें" : "Select all"}</button>
+                      <button type="button" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "view")}>{tr(uiLang, "View-Only")}</button>
+                      <button type="button" className="danger-action" disabled={!selectedUser} onClick={() => setMenusMode(module.items, "none")}>{tr(uiLang, "No Access")}</button>
                     </div>
                   </div>
                 </td>
               </tr>
-              {module.items.map((menu) => <tr key={menu.id}><td className="rbac-menu-name">{menu.label}</td>{actions.map(([key, label]) => <td className="rbac-checkbox-cell" key={key}><input type="checkbox" aria-label={`${label} for ${menu.label}`} disabled={!selectedUser} checked={Boolean(permissions[menu.id]?.[key])} onChange={(event) => updatePermission(menu.id, key, event.target.checked)} /></td>)}</tr>)}
+              {module.items.map((menu) => <tr key={menu.id}><td className="rbac-menu-name">{tr(uiLang, menu.label)}</td>{actions.map(([key, label]) => <td className="rbac-checkbox-cell" key={key}><input type="checkbox" aria-label={`${tr(uiLang, label)} for ${tr(uiLang, menu.label)}`} disabled={!selectedUser} checked={Boolean(permissions[menu.id]?.[key])} onChange={(event) => updatePermission(menu.id, key, event.target.checked)} /></td>)}</tr>)}
             </Fragment>
           ))}
-          {!loading && !allVisibleMenuItems.length && <tr><td className="empty-row" colSpan={actions.length + 1}>No menus are available for this filter.</td></tr>}
-          {loading && <tr><td className="empty-row" colSpan={actions.length + 1}>Loading approved users and permissions...</td></tr>}
+          {!loading && !allVisibleMenuItems.length && <tr><td className="empty-row" colSpan={actions.length + 1}>{uiLang === "Hindi" ? "इस फ़िल्टर के लिए कोई मेन्यू उपलब्ध नहीं है।" : "No menus are available for this filter."}</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan={actions.length + 1}>{uiLang === "Hindi" ? "स्वीकृत यूज़र व अनुमतियाँ लोड हो रही हैं..." : "Loading approved users and permissions..."}</td></tr>}
         </tbody></table></div>
       </div>
     </>
@@ -2211,6 +2305,7 @@ function RolePermissionsPage() {
 }
 
 function AuditLogsPage({ module, perms }) {
+  const { uiLang } = useContext(UiLangContext);
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -2255,7 +2350,7 @@ function AuditLogsPage({ module, perms }) {
   return (
     <>
       <div className="page-title-row">
-        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · SECURITY</p><h1>Login History & Audit Logs</h1><p className="welcome-subtitle">Live audit history of logins, failed attempts, password reveals, account deactivations, approvals, and access changes.</p></div>
+        <div><p className="eyebrow">{uiLang === "Hindi" ? "यूज़र व सुरक्षा · लॉग्स" : "USER & ACCESS MANAGEMENT · SECURITY"}</p><h1>{tr(uiLang, "Login history & audit logs")}</h1><p className="welcome-subtitle">{uiLang === "Hindi" ? "लॉगिन, असफल प्रयास, पासवर्ड देखने, खाता बंद करने व अनुमति बदलावों का लाइव इतिहास।" : "Live audit history of logins, failed attempts, password reveals, account deactivations, approvals, and access changes."}</p></div>
         <div className="welcome-actions">
           {perms?.canExport && visibleRecords.length > 0 && (
             <button
@@ -2263,43 +2358,44 @@ function AuditLogsPage({ module, perms }) {
               className="button button-outline"
               onClick={() => exportRowsToCsv(
                 "security-audit-logs.csv",
-                ["Timestamp", "User", "Action / Event", "Branch / IP", "Status", "Details"],
+                ["Timestamp", "User", "Action / Event", "Branch / IP", "Status", "Details"].map((h) => tr(uiLang, h)),
                 visibleRecords.map((r) => [r.fields.timestamp, r.fields.userName, r.fields.eventType || r.title, r.fields.branchIp, r.fields.status, r.fields.details]),
               )}
             >
-              <Download size={14} /> Export CSV
+              <Download size={14} /> {tr(uiLang, "Export CSV")}
             </button>
           )}
-          <button className="button button-outline" onClick={() => setReload((current) => current + 1)}><RefreshCw size={14} /> Refresh</button>
+          <button className="button button-outline" onClick={() => setReload((current) => current + 1)}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button>
         </div>
       </div>
-      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Live security audit trail active</strong><span>Server automatically records User Logins, Failed Logins, Password Reveals, Account Deactivations, Approvals, and Permission/Branch updates.</span></div></div>
+      <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>{uiLang === "Hindi" ? "लाइव सुरक्षा ऑडिट रिकॉर्डिंग चालू है" : "Live security audit trail active"}</strong><span>{uiLang === "Hindi" ? "सर्वर हर लॉगिन, पासवर्ड व्यू, स्वीकृति व अनुमति बदलाव को स्वचालित रिकॉर्ड करता है।" : "Server automatically records User Logins, Failed Logins, Password Reveals, Account Deactivations, Approvals, and Permission/Branch updates."}</span></div></div>
       <section className="panel rbac-filter-panel audit-filter-panel">
-        <label>Filter user<input value={userFilter} onChange={(event) => { setUserFilter(event.target.value); setPage(1); }} placeholder="All users" /></label>
+        <label>{uiLang === "Hindi" ? "यूज़र फ़िल्टर" : "Filter user"}<input value={userFilter} onChange={(event) => { setUserFilter(event.target.value); setPage(1); }} placeholder={uiLang === "Hindi" ? "सभी यूज़र" : "All users"} /></label>
         <label>
-          Event type
+          {uiLang === "Hindi" ? "इवेंट प्रकार" : "Event type"}
           <Autocomplete
             options={["All events", ...eventTypes]}
             value={eventFilter || "All events"}
             disableClearable
+            getOptionLabel={(option) => (option === "All events" && uiLang === "Hindi" ? "सभी इवेंट" : tr(uiLang, option))}
             onChange={(_, nextValue) => { setEventFilter(nextValue === "All events" ? "" : (nextValue || "")); setPage(1); }}
-            renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select event" />}
+            renderInput={(params) => <TextField {...params} size="small" placeholder={uiLang === "Hindi" ? "इवेंट खोजें या चुनें" : "Search or select event"} />}
           />
         </label>
-        <label>Date<input type="date" value={dateFilter} onChange={(event) => { setDateFilter(event.target.value); setPage(1); }} /></label>
+        <label>{tr(uiLang, "Date")}<input type="date" value={dateFilter} onChange={(event) => { setDateFilter(event.target.value); setPage(1); }} /></label>
       </section>
       {error && <div className="module-error" role="alert">{error}</div>}
       <div className="panel table-panel rbac-audit-panel">
         <div className="table-toolbar">
-          <div className="table-tabs"><button className="table-tab-active">Security events <span>{visibleRecords.length}</span></button></div>
+          <div className="table-tabs"><button className="table-tab-active">{uiLang === "Hindi" ? "सुरक्षा इवेंट" : "Security events"} <span>{visibleRecords.length}</span></button></div>
           <div className="table-actions">
-            <label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label>
+            <label className="table-page-size">{tr(uiLang, "Rows")}<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label>
           </div>
         </div>
-        <div className="table-scroll"><table><thead><tr><th>TIMESTAMP</th><th>USER</th><th>ACTION / EVENT</th><th>BRANCH / IP</th><th>STATUS</th><th>DETAILS</th></tr></thead><tbody>
+        <div className="table-scroll"><table><thead><tr><th>{tr(uiLang, "Timestamp").toUpperCase()}</th><th>{tr(uiLang, "User").toUpperCase()}</th><th>{tr(uiLang, "Action / event").toUpperCase()}</th><th>{tr(uiLang, "Branch / IP").toUpperCase()}</th><th>{tr(uiLang, "Status").toUpperCase()}</th><th>{tr(uiLang, "Details").toUpperCase()}</th></tr></thead><tbody>
           {pagedRecords.map((record) => <tr key={record.id}><td>{record.fields.timestamp || "—"}</td><td><strong>{record.fields.userName || "—"}</strong></td><td>{record.fields.eventType || record.title}</td><td>{record.fields.branchIp || "—"}</td><td>{record.fields.status || "—"}</td><td>{record.fields.details || "—"}</td></tr>)}
-          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan="6">No audit events have been recorded matching these filters.</td></tr>}
-          {loading && <tr><td className="empty-row" colSpan="6">Loading audit events...</td></tr>}
+          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan="6">{uiLang === "Hindi" ? "फ़िल्टर के अनुसार कोई ऑडिट लॉग नहीं मिला।" : "No audit events have been recorded matching these filters."}</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan="6">{uiLang === "Hindi" ? "ऑडिट लॉग लोड हो रहे हैं..." : "Loading audit events..."}</td></tr>}
         </tbody></table></div>
         <TablePaginationBar totalCount={visibleRecords.length} shownCount={pagedRecords.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
       </div>
@@ -2324,22 +2420,28 @@ async function readApiResponse(response) {
 }
 
 function ErpField({ field, optionsOverride, value, onChange, onNavigateScreen }) {
-  const updateValue = (nextValue) => onChange(nextValue ?? "");
+  const { uiLang, hindiTyping } = useContext(UiLangContext);
+  const canPhonetic = hindiTyping && shouldEnableHindiTypingForField(field.name, field.type);
+  const updateValue = (nextValue) => onChange(
+    canPhonetic && typeof nextValue === "string"
+      ? convertTrailingAsciiWordOnSpace(nextValue)
+      : (nextValue ?? ""),
+  );
   const options = optionsOverride ?? field.options;
   const placeholder = field.setupDriven && !options?.length
-    ? "Configure in School Setup first (or type)"
+    ? (uiLang === "Hindi" ? "पहले स्कूल सेटअप में भरें (या यहाँ लिखें)" : "Configure in School Setup first (or type)")
     : field.multiple
-      ? "Choose one or more"
-      : "Search or select";
+      ? (uiLang === "Hindi" ? "एक या अधिक चुनें" : "Choose one or more")
+      : (uiLang === "Hindi" ? "खोजें या चुनें" : "Search or select");
 
   if (field.type === "toggle") {
-    return <label className="setup-toggle-field"><span>{field.label}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => updateValue(value === "true" ? "false" : "true")}><i /></button></label>;
+    return <label className="setup-toggle-field"><span>{tr(uiLang, field.label)}</span><button type="button" role="switch" aria-checked={value === "true"} className={`setup-toggle ${value === "true" ? "setup-toggle-on" : ""}`} onClick={() => onChange(value === "true" ? "false" : "true")}><i /></button></label>;
   }
 
   if (field.type === "textarea") {
     return (
       <label key={field.name} className="setup-field-wide">
-        {field.label}
+        {tr(uiLang, field.label)}
         <textarea required={field.required} value={value ?? ""} onChange={(event) => updateValue(event.target.value)} />
       </label>
     );
@@ -2347,15 +2449,16 @@ function ErpField({ field, optionsOverride, value, onChange, onNavigateScreen })
 
   return (
     <label key={field.name}>
-      {field.label}
+      {tr(uiLang, field.label)}
       {options ? (
         <Autocomplete
           multiple={Boolean(field.multiple)}
           freeSolo
           options={options}
-          noOptionsText={field.setupDriven ? "Not configured in School Setup yet" : "No options"}
+          getOptionLabel={(opt) => tr(uiLang, String(opt))}
+          noOptionsText={field.setupDriven ? (uiLang === "Hindi" ? "स्कूल सेटअप में अभी सेट नहीं है" : "Not configured in School Setup yet") : (uiLang === "Hindi" ? "कोई विकल्प नहीं" : "No options")}
           value={field.multiple ? (value ? value.split(", ").filter(Boolean) : []) : (value ?? "")}
-          onChange={(_, nextValue) => updateValue(field.multiple ? nextValue.join(", ") : nextValue)}
+          onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : (nextValue ?? ""))}
           onInputChange={(_, nextValue, reason) => {
             if (reason === "input" && !field.multiple) updateValue(nextValue);
           }}
@@ -2371,7 +2474,7 @@ function ErpField({ field, optionsOverride, value, onChange, onNavigateScreen })
       )}
       {field.setupDriven && !options?.length && onNavigateScreen && (
         <button type="button" className="setup-jump-link" onClick={() => onNavigateScreen("setup", "")}>
-          Go to School Setup →
+          {tr(uiLang, "Go to School Setup →")}
         </button>
       )}
     </label>
@@ -2379,6 +2482,7 @@ function ErpField({ field, optionsOverride, value, onChange, onNavigateScreen })
 }
 
 function AutomaticTimetablePage({ perms, erpContext, onNavigateScreen }) {
+  const { uiLang } = useContext(UiLangContext);
   const configuredSessions = erpContext?.sessions || [];
   const defaultSession = erpContext?.activeSession || configuredSessions[0] || "";
   const [academicYear, setAcademicYear] = useState(defaultSession);
@@ -2458,48 +2562,48 @@ function AutomaticTimetablePage({ perms, erpContext, onNavigateScreen }) {
   }
 
   const timetableField = (name, label, value, onChange, type = "text", required = false) => (
-    <label key={name}>{label}<input type={type} required={required} value={value} onChange={(event) => onChange(event.target.value)} /></label>
+    <label key={name}>{tr(uiLang, label)}<input type={type} required={required} value={value} onChange={(event) => onChange(event.target.value)} /></label>
   );
   const periods = Array.from({ length: timetable?.periodsPerDay ?? 0 }, (_, index) => index + 1);
 
   return (
     <>
-      <div className="page-title-row"><div><p className="eyebrow">ACADEMICS & LMS · TIMETABLE BUILDER</p><h1>Automatic timetable generation</h1><p className="welcome-subtitle">Build class schedules from subject-teacher mappings, availability, and fixed school times.</p></div></div>
-      <div className="module-insight"><div className="module-insight-icon"><Clock3 size={18} /></div><div><strong>School schedule: Monday–Saturday · 5 periods · 45 minutes</strong><span>Lunch break is fixed at 12:45–13:00. Start time defaults to 09:00 and can be changed below.</span></div></div>
+      <div className="page-title-row"><div><p className="eyebrow">{uiLang === "Hindi" ? "शिक्षा व एलएमएस · टाइमटेबल निर्माता" : "ACADEMICS & LMS · TIMETABLE BUILDER"}</p><h1>{tr(uiLang, "Automatic timetable generation")}</h1><p className="welcome-subtitle">{uiLang === "Hindi" ? "विषय-शिक्षक मैपिंग, उपलब्धता और स्कूल समय के अनुसार कक्षा टाइमटेबल बनाएँ।" : "Build class schedules from subject-teacher mappings, availability, and fixed school times."}</p></div></div>
+      <div className="module-insight"><div className="module-insight-icon"><Clock3 size={18} /></div><div><strong>{uiLang === "Hindi" ? `स्कूल समय: ${periodsPerDay} पीरियड · ${periodLengthMinutes} मिनट प्रति पीरियड` : "School schedule: Monday–Saturday · 5 periods · 45 minutes"}</strong><span>{uiLang === "Hindi" ? "लंच ब्रेक और शुरुआती समय नीचे से बदला जा सकता है।" : "Lunch break is fixed at 12:45–13:00. Start time defaults to 09:00 and can be changed below."}</span></div></div>
       {error && (
         <div className="module-error module-error-with-action" role="alert">
           <span>{error}</span>
           {onNavigateScreen && (
             <button type="button" className="button button-outline verify-row-btn" onClick={() => onNavigateScreen("lms", "Teacher-subject mapping")}>
-              Open Teacher-subject mapping →
+              {tr(uiLang, "Open Teacher-subject mapping →")}
             </button>
           )}
         </div>
       )}
       <form className="panel erp-record-form" onSubmit={generateTimetable}>
-        <div className="panel-heading"><div><p className="eyebrow">GENERATION SETTINGS</p><h2>School week & period times</h2></div><span className="badge badge-green"><i /> Teacher conflicts prevented</span></div>
+        <div className="panel-heading"><div><p className="eyebrow">{uiLang === "Hindi" ? "निर्माण सेटिंग्स" : "GENERATION SETTINGS"}</p><h2>{uiLang === "Hindi" ? "स्कूल सप्ताह व पीरियड समय" : "School week & period times"}</h2></div><span className="badge badge-green"><i /> {uiLang === "Hindi" ? "शिक्षक टकराव रहित" : "Teacher conflicts prevented"}</span></div>
         <div className="erp-form-grid timetable-settings-grid">
           <ErpField field={{ name: "academicYear", label: "Academic year", type: "autocomplete", setupDriven: true, required: true, options: configuredSessions }} value={academicYear} onChange={setAcademicYear} />
-          <label className="timetable-days-field">School days<Autocomplete multiple options={["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]} value={schoolDays} onChange={(_, value) => setSchoolDays(value)} renderInput={(params) => <TextField {...params} size="small" placeholder="Choose days" />} /></label>
+          <label className="timetable-days-field">{tr(uiLang, "School days")}<Autocomplete multiple options={["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]} getOptionLabel={(day) => tr(uiLang, day)} value={schoolDays} onChange={(_, value) => setSchoolDays(value)} renderInput={(params) => <TextField {...params} size="small" placeholder={uiLang === "Hindi" ? "दिन चुनें" : "Choose days"} />} /></label>
           {timetableField("periodsPerDay", "Periods per day", periodsPerDay, setPeriodsPerDay, "number", true)}
-          {timetableField("periodLengthMinutes", "Period length (minutes)", periodLengthMinutes, setPeriodLengthMinutes, "number", true)}
-          {timetableField("schoolStartTime", "School start time", schoolStartTime, setSchoolStartTime, "time", true)}
-          {timetableField("lunchStartTime", "Lunch starts", lunchStartTime, setLunchStartTime, "time", true)}
-          {timetableField("lunchEndTime", "Lunch ends", lunchEndTime, setLunchEndTime, "time", true)}
+          {timetableField("periodLengthMinutes", uiLang === "Hindi" ? "पीरियड अवधि (मिनट)" : "Period length (minutes)", periodLengthMinutes, setPeriodLengthMinutes, "number", true)}
+          {timetableField("schoolStartTime", uiLang === "Hindi" ? "स्कूल शुरू होने का समय" : "School start time", schoolStartTime, setSchoolStartTime, "time", true)}
+          {timetableField("lunchStartTime", uiLang === "Hindi" ? "लंच शुरू" : "Lunch starts", lunchStartTime, setLunchStartTime, "time", true)}
+          {timetableField("lunchEndTime", uiLang === "Hindi" ? "लंच समाप्त" : "Lunch ends", lunchEndTime, setLunchEndTime, "time", true)}
         </div>
-        <p className="timetable-help">Each class needs teacher-subject mappings whose weekly periods total {schoolDays.length * Number(periodsPerDay || 0)}. Teacher availability marked “Not available” is respected.</p>
-        <div className="record-form-actions"><button type="submit" className="button button-primary" disabled={generating || !schoolDays.length || !canGenerate} title={!canGenerate ? "View only — Create/Edit permission required" : ""}>{generating ? "Generating schedules..." : "Generate timetable"}</button></div>
+        <p className="timetable-help">{uiLang === "Hindi" ? `प्रत्येक कक्षा में शिक्षक-विषय मैपिंग के कुल साप्ताहिक पीरियड ${schoolDays.length * Number(periodsPerDay || 0)} होने चाहिए।` : `Each class needs teacher-subject mappings whose weekly periods total ${schoolDays.length * Number(periodsPerDay || 0)}. Teacher availability marked “Not available” is respected.`}</p>
+        <div className="record-form-actions"><button type="submit" className="button button-primary" disabled={generating || !schoolDays.length || !canGenerate} title={!canGenerate ? "View only — Create/Edit permission required" : ""}>{generating ? tr(uiLang, "Generating schedules...") : tr(uiLang, "Generate timetable")}</button></div>
       </form>
-      {timetable && <div className="module-insight"><div className="module-insight-icon"><Check size={18} /></div><div><strong>{timetable.classes.length} class schedules generated for {timetable.academicYear}</strong><span>Generated {new Date(timetable.generatedAtUtc).toLocaleString()} · Lunch {timetable.lunchStartTime}–{timetable.lunchEndTime}</span></div></div>}
-      {loading && <div className="panel timetable-empty">Loading the saved timetable...</div>}
-      {!loading && !timetable && !error && <div className="panel timetable-empty"><strong>No timetable generated for {academicYear} yet.</strong><span>Add teacher-subject mappings first, then generate the timetable.</span></div>}
+      {timetable && <div className="module-insight"><div className="module-insight-icon"><Check size={18} /></div><div><strong>{uiLang === "Hindi" ? `${timetable.academicYear} के लिए ${timetable.classes.length} कक्षाओं का टाइमटेबल तैयार है` : `${timetable.classes.length} class schedules generated for ${timetable.academicYear}`}</strong><span>{new Date(timetable.generatedAtUtc).toLocaleString()} · {uiLang === "Hindi" ? "लंच" : "Lunch"} {timetable.lunchStartTime}–{timetable.lunchEndTime}</span></div></div>}
+      {loading && <div className="panel timetable-empty">{uiLang === "Hindi" ? "सेव किया गया टाइमटेबल लोड हो रहा है..." : "Loading the saved timetable..."}</div>}
+      {!loading && !timetable && !error && <div className="panel timetable-empty"><strong>{uiLang === "Hindi" ? `${academicYear} के लिए अभी कोई टाइमटेबल नहीं बना है।` : `No timetable generated for ${academicYear} yet.`}</strong><span>{uiLang === "Hindi" ? "पहले शिक्षक-विषय मैपिंग जोड़ें, फिर टाइमटेबल बनाएँ।" : "Add teacher-subject mappings first, then generate the timetable."}</span></div>}
       {timetable && <section className="timetable-grid">{timetable.classes.map((classSchedule) => (
         <article className="panel timetable-class-card" key={`${classSchedule.grade}-${classSchedule.section}`}>
-          <div className="panel-heading"><div><p className="eyebrow">CLASS SCHEDULE</p><h2>{classSchedule.grade} · Section {classSchedule.section}</h2></div></div>
-          <div className="table-scroll"><table><thead><tr><th>DAY</th>{periods.map((period) => {
+          <div className="panel-heading"><div><p className="eyebrow">{uiLang === "Hindi" ? "कक्षा समय-सारणी" : "CLASS SCHEDULE"}</p><h2>{classSchedule.grade} · {tr(uiLang, "Section")} {classSchedule.section}</h2></div></div>
+          <div className="table-scroll"><table><thead><tr><th>{tr(uiLang, "Day").toUpperCase()}</th>{periods.map((period) => {
             const firstSlot = classSchedule.slots.find((slot) => slot.period === period);
             return <th key={period}>P{period}<small>{firstSlot ? `${firstSlot.startTime}–${firstSlot.endTime}` : ""}</small></th>;
-          })}</tr></thead><tbody>{timetable.schoolDays.map((day) => <tr key={day}><th>{day}</th>{periods.map((period) => {
+          })}</tr></thead><tbody>{timetable.schoolDays.map((day) => <tr key={day}><th>{tr(uiLang, day)}</th>{periods.map((period) => {
             const slot = classSchedule.slots.find((entry) => entry.day === day && entry.period === period);
             return <td key={period}>{slot && <span className="timetable-cell"><strong>{slot.subject}</strong><small>{slot.teacher}</small></span>}</td>;
           })}</tr>)}</tbody></table></div>
@@ -2510,6 +2614,7 @@ function AutomaticTimetablePage({ perms, erpContext, onNavigateScreen }) {
 }
 
 function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged, onNavigateScreen }) {
+  const { uiLang, hindiTyping } = useContext(UiLangContext);
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -2782,21 +2887,21 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
   return (
     <>
       <div className="page-title-row">
-        <div><p className="eyebrow">SCHOOL ERP · {module.id.toUpperCase().replaceAll("-", " ")}</p><h1>{module.label}</h1><p className="welcome-subtitle">Manage {recordNoun} records {activeBranch && activeBranch !== "ALL" ? `for branch ${activeBranch}` : "across your school"}.</p></div>
+        <div><p className="eyebrow">{uiLang === "Hindi" ? "स्कूल ईआरपी" : "SCHOOL ERP"} · {tr(uiLang, module.label).toUpperCase()}</p><h1>{tr(uiLang, module.label)}</h1><p className="welcome-subtitle">{uiLang === "Hindi" ? `${tr(uiLang, module.label)} रिकॉर्ड जोड़ें, देखें और अपडेट करें।` : `Manage ${recordNoun} records ${activeBranch && activeBranch !== "ALL" ? `for branch ${activeBranch}` : "across your school"}.`}</p></div>
         <div className="welcome-actions">
           {visibleRecords.length > 0 && (
             <button
               type="button"
               className="button button-outline"
               disabled={!perms?.canExport}
-              title={!perms?.canExport ? "View only — Export permission required" : "Export CSV"}
+              title={!perms?.canExport ? "View only — Export permission required" : tr(uiLang, "Export CSV")}
               onClick={() => perms?.canExport && exportRowsToCsv(
                 `${module.id}.csv`,
-                [...module.fields.map((f) => f.label), "Updated"],
+                [...module.fields.map((f) => tr(uiLang, f.label)), tr(uiLang, "Updated")],
                 visibleRecords.map((r) => [...module.fields.map((f) => r.fields[f.name] ?? ""), r.updatedAtUtc || ""]),
               )}
             >
-              <Download size={14} /> Export CSV
+              <Download size={14} /> {tr(uiLang, "Export CSV")}
             </button>
           )}
           <button
@@ -2806,27 +2911,28 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
             title={!perms?.canCreate ? "View only — Create permission required" : ""}
             onClick={startCreate}
           >
-            <Plus size={15} /> Add {recordNoun}
+            <Plus size={15} /> {uiLang === "Hindi" ? "नया रिकॉर्ड जोड़ें" : `Add ${recordNoun}`}
           </button>
         </div>
       </div>
-      <div className="module-insight"><div className="module-insight-icon"><Sparkles size={18} /></div><div><strong>{records.length} saved record{records.length === 1 ? "" : "s"}</strong><span>{activeBranch && activeBranch !== "ALL" ? `Filtered to branch ${activeBranch} (plus shared records).` : "Showing records across all branches."}</span></div><button onClick={loadRecords} aria-label="Refresh records"><RefreshCw size={15} /></button></div>
+      <div className="module-insight"><div className="module-insight-icon"><Sparkles size={18} /></div><div><strong>{tr(uiLang, `${records.length} saved record${records.length === 1 ? "" : "s"}`)}</strong><span>{uiLang === "Hindi" ? (activeBranch && activeBranch !== "ALL" ? `शाखा ${activeBranch} के रिकॉर्ड दिख रहे हैं।` : "सभी शाखाओं के रिकॉर्ड दिख रहे हैं।") : (activeBranch && activeBranch !== "ALL" ? `Filtered to branch ${activeBranch} (plus shared records).` : "Showing records across all branches.")}</span></div><button onClick={loadRecords} aria-label="Refresh records"><RefreshCw size={15} /></button></div>
       {error && !formOpen && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       {formOpen && (editingId ? perms?.canEdit : perms?.canCreate) && (
         <form className="panel erp-record-form" onSubmit={saveRecord}>
-          <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE RECORD" : "NEW RECORD"}</p><h2>{editingId ? `Edit ${recordNoun}` : `Add ${recordNoun}`}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
+          <div className="panel-heading"><div><p className="eyebrow">{editingId ? (uiLang === "Hindi" ? "रिकॉर्ड अपडेट करें" : "UPDATE RECORD") : (uiLang === "Hindi" ? "नया रिकॉर्ड" : "NEW RECORD")}</p><h2>{editingId ? tr(uiLang, `Edit ${recordNoun}`) : tr(uiLang, `Add ${recordNoun}`)}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
+          {hindiTyping && <p className="hindi-typing-hint">अ हिंदी टाइपिंग चालू है — अंग्रेजी अक्षर लिखकर Space दबाएँ (जैसे: <strong>rahul sharma</strong> → <strong>राहुल शर्मा</strong>) या सीधे हिन्दी कीबोर्ड से लिखें।</p>}
           <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => handleFieldChange(field.name, value)} onNavigateScreen={onNavigateScreen} />)}</div>
           {error && <div className="form-error" role="alert">{error}</div>}
-          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms?.canEdit : !perms?.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : `Create ${recordNoun}`}</button></div>
+          <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>{tr(uiLang, "Cancel")}</button><button className="button button-primary" disabled={saving || (editingId ? !perms?.canEdit : !perms?.canCreate)}>{saving ? tr(uiLang, "Saving...") : editingId ? tr(uiLang, "Save changes") : tr(uiLang, `Create ${recordNoun}`)}</button></div>
         </form>
       )}
       <div className="panel table-panel">
-        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">All records <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
-        <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
-          {pagedRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? (module.id === "student-directory" ? <button type="button" className="student-360-trigger" onClick={() => openStudent360(record)}><strong className="record-title">{record.fields[field.name] || record.title}</strong></button> : <strong className="record-title">{record.fields[field.name] || record.title}</strong>) : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions">{module.id === "student-directory" && <button type="button" className="row-more" title="View 360° student summary" onClick={() => openStudent360(record)} aria-label={`View 360° summary for ${record.title}`}><Eye size={15} /></button>}{module.id === "enquiry-inbox" && record.fields.status !== "Completed" && <button type="button" className="button button-outline verify-row-btn" disabled={!perms?.canCreate} title={!perms?.canCreate ? "View only — Create permission required" : "Enroll to Student Directory"} onClick={() => convertEnquiryToStudent(record)}>Enroll</button>}<button type="button" className="row-more" disabled={!perms?.canEdit} title={!perms?.canEdit ? "View only — Edit permission required" : `Edit ${record.title}`} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms?.canDelete} title={!perms?.canDelete ? "View only — Delete permission required" : `Delete ${record.title}`} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div></td></tr>)}
-          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No records match your search." : "No records yet. Add the first one to get started."}</td></tr>}
-          {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading records from MongoDB Atlas…</td></tr>}
+        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">{uiLang === "Hindi" ? "सभी रिकॉर्ड" : "All records"} <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={tr(uiLang, `Search ${module.label.toLowerCase()}...`)} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">{tr(uiLang, "Rows")}<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button></div></div>
+        <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{tr(uiLang, field.label).toUpperCase()}</th>)}<th>{tr(uiLang, "Updated").toUpperCase()}</th><th /></tr></thead><tbody>
+          {pagedRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? (module.id === "student-directory" ? <button type="button" className="student-360-trigger" onClick={() => openStudent360(record)}><strong className="record-title">{record.fields[field.name] || record.title}</strong></button> : <strong className="record-title">{record.fields[field.name] || record.title}</strong>) : tr(uiLang, record.fields[field.name]) || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions">{module.id === "student-directory" && <button type="button" className="row-more" title={tr(uiLang, "View 360°")} onClick={() => openStudent360(record)} aria-label={`View 360° summary for ${record.title}`}><Eye size={15} /></button>}{module.id === "enquiry-inbox" && record.fields.status !== "Completed" && <button type="button" className="button button-outline verify-row-btn" disabled={!perms?.canCreate} title={!perms?.canCreate ? "View only — Create permission required" : tr(uiLang, "Enroll")} onClick={() => convertEnquiryToStudent(record)}>{tr(uiLang, "Enroll")}</button>}<button type="button" className="row-more" disabled={!perms?.canEdit} title={!perms?.canEdit ? "View only — Edit permission required" : tr(uiLang, "Edit")} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms?.canDelete} title={!perms?.canDelete ? "View only — Delete permission required" : tr(uiLang, "Delete")} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div></td></tr>)}
+          {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? (uiLang === "Hindi" ? "खोज के अनुसार कोई रिकॉर्ड नहीं मिला।" : "No records match your search.") : (uiLang === "Hindi" ? "अभी कोई रिकॉर्ड नहीं है। शुरू करने के लिए पहला रिकॉर्ड जोड़ें।" : "No records yet. Add the first one to get started.")}</td></tr>}
+          {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>{uiLang === "Hindi" ? "रिकॉर्ड लोड हो रहे हैं..." : "Loading records from MongoDB Atlas…"}</td></tr>}
         </tbody></table></div>
         <TablePaginationBar totalCount={visibleRecords.length} shownCount={pagedRecords.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
       </div>
@@ -2835,7 +2941,7 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
           <div className="panel student-360-modal">
             <div className="panel-heading">
               <div>
-                <p className="eyebrow">STUDENT 360° PROFILE</p>
+                <p className="eyebrow">{tr(uiLang, "Student 360° Profile").toUpperCase()}</p>
                 <h2>{student360.fields.fullName || student360.title}</h2>
                 <small>{student360.fields.studentNumber || "—"} · {student360.fields.grade || "—"} {student360.fields.section ? `(${student360.fields.section})` : ""} · {student360.fields.branch || "Main"}</small>
               </div>
@@ -2843,31 +2949,31 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
             </div>
             <div className="student-360-grid">
               <div className="student-360-card">
-                <strong>Guardian & Contact</strong>
-                <span>Guardian: {student360.fields.guardian || "—"}</span>
-                <span>Phone: {student360.fields.phone || "—"}</span>
-                <span>Status: {student360.fields.status || "Active"}</span>
+                <strong>{uiLang === "Hindi" ? "अभिभावक व संपर्क" : "Guardian & Contact"}</strong>
+                <span>{tr(uiLang, "Parent / guardian")}: {student360.fields.guardian || "—"}</span>
+                <span>{tr(uiLang, "Phone")}: {student360.fields.phone || "—"}</span>
+                <span>{tr(uiLang, "Status")}: {tr(uiLang, student360.fields.status || "Active")}</span>
               </div>
               <div className="student-360-card">
-                <strong>Fee Receipts ({student360Data.fees.length})</strong>
-                {student360Loading ? <span>Loading...</span> : student360Data.fees.length ? student360Data.fees.slice(0, 4).map((f) => (
+                <strong>{uiLang === "Hindi" ? "फीस रसीदें" : "Fee Receipts"} ({student360Data.fees.length})</strong>
+                {student360Loading ? <span>{uiLang === "Hindi" ? "लोड हो रहा है..." : "Loading..."}</span> : student360Data.fees.length ? student360Data.fees.slice(0, 4).map((f) => (
                   <span key={f.id}>{f.fields.receiptNumber || f.title}: {f.fields.amountPaid || "—"} ({f.fields.paymentMode || "Fee"})</span>
-                )) : <span>No receipts found yet.</span>}
+                )) : <span>{uiLang === "Hindi" ? "अभी कोई रसीद नहीं मिली।" : "No receipts found yet."}</span>}
               </div>
               <div className="student-360-card">
-                <strong>Library Books ({student360Data.library.length})</strong>
-                {student360Loading ? <span>Loading...</span> : student360Data.library.length ? student360Data.library.slice(0, 4).map((l) => (
-                  <span key={l.id}>{l.fields.bookTitle || l.title} · {l.fields.status || "Issued"}</span>
-                )) : <span>No library issues found.</span>}
+                <strong>{uiLang === "Hindi" ? "पुस्तकालय किताबें" : "Library Books"} ({student360Data.library.length})</strong>
+                {student360Loading ? <span>{uiLang === "Hindi" ? "लोड हो रहा है..." : "Loading..."}</span> : student360Data.library.length ? student360Data.library.slice(0, 4).map((l) => (
+                  <span key={l.id}>{l.fields.bookTitle || l.title} · {tr(uiLang, l.fields.status || "Issued")}</span>
+                )) : <span>{uiLang === "Hindi" ? "कोई किताब जारी नहीं मिली।" : "No library issues found."}</span>}
               </div>
               <div className="student-360-card">
-                <strong>Transport & Hostel ({student360Data.transport.length + student360Data.hostel.length})</strong>
-                {student360Loading ? <span>Loading...</span> : (student360Data.transport.length + student360Data.hostel.length) ? (
+                <strong>{uiLang === "Hindi" ? "परिवहन व छात्रावास" : "Transport & Hostel"} ({student360Data.transport.length + student360Data.hostel.length})</strong>
+                {student360Loading ? <span>{uiLang === "Hindi" ? "लोड हो रहा है..." : "Loading..."}</span> : (student360Data.transport.length + student360Data.hostel.length) ? (
                   <>
                     {student360Data.transport.map((t) => <span key={t.id}>Bus: {t.fields.routeName || t.title} ({t.fields.stopName || "Stop"})</span>)}
                     {student360Data.hostel.map((h) => <span key={h.id}>Hostel: {h.fields.hostelName || h.title} (Room {h.fields.roomNumber || "—"})</span>)}
                   </>
-                ) : <span>No transport or hostel allocation.</span>}
+                ) : <span>{uiLang === "Hindi" ? "कोई परिवहन या छात्रावास आवंटन नहीं।" : "No transport or hostel allocation."}</span>}
               </div>
             </div>
           </div>
@@ -3089,10 +3195,15 @@ function TeacherProfileFormFields({
   existingPhotoFileId = "",
   existingIdProofFileId = "",
 }) {
+  const { uiLang, hindiTyping } = useContext(UiLangContext);
   const [showPassword, setShowPassword] = useState(false);
   const [idProofPreviewUrl, setIdProofPreviewUrl] = useState("");
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState("");
   const [previewModal, setPreviewModal] = useState(null);
+  const updateHindiText = (key, raw) => setValues((current) => ({
+    ...current,
+    [key]: hindiTyping ? convertTrailingAsciiWordOnSpace(raw) : raw,
+  }));
 
   const isIdProofPdf = Boolean(
     idProofFile && (idProofFile.type === "application/pdf" || /\.pdf$/i.test(idProofFile.name)),
@@ -3130,45 +3241,46 @@ function TeacherProfileFormFields({
     <>
       <div className="erp-form-grid">
         <label>
-          Name
+          {tr(uiLang, "Name")}
           <input
             required
             value={values.name}
-            onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))}
-            placeholder="Enter full name"
+            onChange={(event) => updateHindiText("name", event.target.value)}
+            placeholder={uiLang === "Hindi" ? "पूरा नाम लिखें" : "Enter full name"}
           />
         </label>
         <label>
-          Father Name
+          {tr(uiLang, "Father name")}
           <input
             required
             value={values.fatherName}
-            onChange={(event) => setValues((current) => ({ ...current, fatherName: event.target.value }))}
-            placeholder="Enter father's name"
+            onChange={(event) => updateHindiText("fatherName", event.target.value)}
+            placeholder={uiLang === "Hindi" ? "पिता का नाम लिखें" : "Enter father's name"}
           />
         </label>
         <label>
-          Mother Name
+          {tr(uiLang, "Mother name")}
           <input
             required
             value={values.motherName}
-            onChange={(event) => setValues((current) => ({ ...current, motherName: event.target.value }))}
-            placeholder="Enter mother's name"
+            onChange={(event) => updateHindiText("motherName", event.target.value)}
+            placeholder={uiLang === "Hindi" ? "माता का नाम लिखें" : "Enter mother's name"}
           />
         </label>
         {includeCredentials ? (
           <>
             <label>
-              Gender
+              {tr(uiLang, "Gender")}
               <Autocomplete
                 options={["Male", "Female", "Other"]}
+                getOptionLabel={(opt) => tr(uiLang, opt)}
                 value={values.gender || null}
                 onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
-                renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
+                renderInput={(params) => <TextField {...params} required size="small" placeholder={uiLang === "Hindi" ? "लिंग चुनें" : "Search or select gender"} />}
               />
             </label>
             <label>
-              Email ID
+              {tr(uiLang, "Email ID")}
               <input
                 required
                 type="email"
@@ -3178,17 +3290,17 @@ function TeacherProfileFormFields({
               />
             </label>
             <label>
-              Username
+              {tr(uiLang, "Username")}
               <input
                 required
                 autoComplete="off"
                 value={values.username}
                 onChange={(event) => setValues((current) => ({ ...current, username: event.target.value }))}
-                placeholder="Login ID username"
+                placeholder={uiLang === "Hindi" ? "लॉगिन यूज़रनेम" : "Login ID username"}
               />
             </label>
             <label>
-              Password
+              {uiLang === "Hindi" ? "पासवर्ड (Password)" : "Password"}
               <span className="password-input-wrap">
                 <input
                   required={!isEditing}
@@ -3197,7 +3309,7 @@ function TeacherProfileFormFields({
                   type={showPassword ? "text" : "password"}
                   value={values.password}
                   onChange={(event) => setValues((current) => ({ ...current, password: event.target.value }))}
-                  placeholder={isEditing ? "Leave blank to keep existing password" : "12+ chars with letters & numbers"}
+                  placeholder={isEditing ? (uiLang === "Hindi" ? "पुराना पासवर्ड रखने के लिए खाली छोड़ें" : "Leave blank to keep existing password") : (uiLang === "Hindi" ? "कम से कम 12 अक्षर व अंक" : "12+ chars with letters & numbers")}
                 />
                 <button
                   type="button"
@@ -3211,52 +3323,52 @@ function TeacherProfileFormFields({
               </span>
             </label>
             <label>
-              Role
+              {tr(uiLang, "Roles")}
               <Autocomplete
                 options={STAFF_ROLE_OPTIONS}
                 value={values.role || null}
                 onChange={(_, nextValue) => setValues((current) => ({ ...current, role: nextValue || "" }))}
-                renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select role" />}
+                renderInput={(params) => <TextField {...params} required size="small" placeholder={uiLang === "Hindi" ? "रोल चुनें" : "Search or select role"} />}
               />
             </label>
             <label>
-              Branch / Campus
+              {tr(uiLang, "Branch / campus")}
               <Autocomplete
                 options={branchOptions}
                 disableClearable
                 value={branchOptions.find((opt) => opt.code === (values.branchCode || "ALL")) || branchOptions[0]}
-                getOptionLabel={(opt) => opt.label}
+                getOptionLabel={(opt) => (opt.code === "ALL" ? tr(uiLang, "All branches") : opt.label)}
                 isOptionEqualToValue={(opt, val) => opt.code === val.code}
                 onChange={(_, nextOpt) => setValues((current) => ({ ...current, branchCode: nextOpt?.code || "ALL" }))}
-                renderInput={(params) => <TextField {...params} size="small" placeholder="Search or select branch" />}
+                renderInput={(params) => <TextField {...params} size="small" placeholder={uiLang === "Hindi" ? "शाखा चुनें" : "Search or select branch"} />}
               />
             </label>
             {values.role === "Student" && (
               <div className="erp-form-row-2">
                 <label>
-                  Grade / Class
+                  {tr(uiLang, "Class / grade")}
                   <Autocomplete
                     freeSolo
                     options={erpContext?.classes || []}
                     value={values.grade || ""}
                     onChange={(_, nextValue) => setValues((current) => ({ ...current, grade: nextValue || "" }))}
                     onInputChange={(_, nextValue, reason) => {
-                      if (reason === "input") setValues((current) => ({ ...current, grade: nextValue || "" }));
+                      if (reason === "input") updateHindiText("grade", nextValue || "");
                     }}
-                    renderInput={(params) => <TextField {...params} required size="small" placeholder={erpContext?.classes?.length ? "Select configured class" : "Configure classes in School Setup"} />}
+                    renderInput={(params) => <TextField {...params} required size="small" placeholder={erpContext?.classes?.length ? (uiLang === "Hindi" ? "कक्षा चुनें" : "Select configured class") : (uiLang === "Hindi" ? "स्कूल सेटअप में कक्षा जोड़ें" : "Configure classes in School Setup")} />}
                   />
                 </label>
                 <label>
-                  Section
+                  {tr(uiLang, "Section")}
                   <Autocomplete
                     freeSolo
                     options={(values.grade && erpContext?.classSections?.[values.grade]?.length) ? erpContext.classSections[values.grade] : (erpContext?.sections || [])}
                     value={values.section || ""}
                     onChange={(_, nextValue) => setValues((current) => ({ ...current, section: nextValue || "" }))}
                     onInputChange={(_, nextValue, reason) => {
-                      if (reason === "input") setValues((current) => ({ ...current, section: nextValue || "" }));
+                      if (reason === "input") updateHindiText("section", nextValue || "");
                     }}
-                    renderInput={(params) => <TextField {...params} required size="small" placeholder={erpContext?.sections?.length ? "Select section" : "Configure sections in School Setup"} />}
+                    renderInput={(params) => <TextField {...params} required size="small" placeholder={erpContext?.sections?.length ? (uiLang === "Hindi" ? "सेक्शन चुनें" : "Select section") : (uiLang === "Hindi" ? "स्कूल सेटअप में सेक्शन जोड़ें" : "Configure sections in School Setup")} />}
                   />
                 </label>
               </div>
@@ -3265,16 +3377,17 @@ function TeacherProfileFormFields({
         ) : (
           <div className="erp-form-row-2">
             <label>
-              Gender
+              {tr(uiLang, "Gender")}
               <Autocomplete
                 options={["Male", "Female", "Other"]}
+                getOptionLabel={(opt) => tr(uiLang, opt)}
                 value={values.gender || null}
                 onChange={(_, nextValue) => setValues((current) => ({ ...current, gender: nextValue || "" }))}
-                renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select gender" />}
+                renderInput={(params) => <TextField {...params} required size="small" placeholder={uiLang === "Hindi" ? "लिंग चुनें" : "Search or select gender"} />}
               />
             </label>
             <label>
-              Email ID
+              {tr(uiLang, "Email ID")}
               <input
                 required
                 type="email"
@@ -3287,36 +3400,37 @@ function TeacherProfileFormFields({
         )}
         <div className="erp-form-row-2">
           <label>
-            Select ID Proof
+            {tr(uiLang, "Select ID proof")}
             <Autocomplete
               options={ID_PROOF_TYPES}
+              getOptionLabel={(opt) => tr(uiLang, opt)}
               value={values.idProofType || null}
               onChange={(_, nextValue) => setValues((current) => ({
                 ...current,
                 idProofType: nextValue || "",
                 idProofNumber: "",
               }))}
-              renderInput={(params) => <TextField {...params} required size="small" placeholder="Search or select ID proof" />}
+              renderInput={(params) => <TextField {...params} required size="small" placeholder={uiLang === "Hindi" ? "पहचान पत्र चुनें" : "Search or select ID proof"} />}
             />
           </label>
           <label>
-            {values.idProofType ? `Enter ${values.idProofType} number` : "ID Proof Number"}
+            {values.idProofType ? `${tr(uiLang, values.idProofType)} ${uiLang === "Hindi" ? "नंबर" : "number"}` : tr(uiLang, "ID proof number")}
             <input
               required={Boolean(values.idProofType)}
               disabled={!values.idProofType}
               value={values.idProofNumber}
               onChange={(event) => setValues((current) => ({ ...current, idProofNumber: event.target.value }))}
-              placeholder={values.idProofType ? `Enter ${values.idProofType} number` : "Select an ID proof first"}
+              placeholder={values.idProofType ? `${tr(uiLang, values.idProofType)} ${uiLang === "Hindi" ? "नंबर डालें" : "number"}` : (uiLang === "Hindi" ? "पहले पहचान पत्र चुनें" : "Select an ID proof first")}
             />
           </label>
         </div>
         <label className="erp-field-full">
-          Address
+          {tr(uiLang, "Address")}
           <textarea
             required
             value={values.address}
-            onChange={(event) => setValues((current) => ({ ...current, address: event.target.value }))}
-            placeholder="Enter full residential address"
+            onChange={(event) => updateHindiText("address", event.target.value)}
+            placeholder={uiLang === "Hindi" ? "पूरा निवास पता लिखें" : "Enter full residential address"}
           />
         </label>
         <div className="erp-form-row-2">
@@ -3408,6 +3522,7 @@ function TeacherProfileFormFields({
 }
 
 function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpContext = null, perms, onContextChanged }) {
+  const { uiLang } = useContext(UiLangContext);
   const isUserMode = mode === "user";
   const emptyForm = {
     username: "",
@@ -3644,12 +3759,12 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
     <>
       <div className="page-title-row">
         <div>
-          <p className="eyebrow">{isUserMode ? "USER & ACCESS MANAGEMENT · CREATE USER" : "HR & PAYROLL · STAFF & TEACHERS"}</p>
-          <h1>{isUserMode ? "Create user" : "Staff & teachers"}</h1>
+          <p className="eyebrow">{isUserMode ? (uiLang === "Hindi" ? "यूज़र व एक्सेस प्रबंधन · नया यूज़र" : "USER & ACCESS MANAGEMENT · CREATE USER") : (uiLang === "Hindi" ? "एचआर व वेतन · स्टाफ व शिक्षक" : "HR & PAYROLL · STAFF & TEACHERS")}</p>
+          <h1>{isUserMode ? tr(uiLang, "Create user") : tr(uiLang, "Staff & teachers")}</h1>
           <p className="welcome-subtitle">
             {isUserMode
-              ? "Create login accounts with role, ID proof & photo. Users can log in only after Principal approval."
-              : "Create staff & teacher profiles with login credentials, ID proof & photo. Profiles go to the Principal for verification before login & attendance are enabled."}
+              ? (uiLang === "Hindi" ? "रोल, पहचान पत्र व फोटो के साथ लॉगिन खाता बनाएँ। प्रिंसिपल की स्वीकृति के बाद लॉगिन सक्रिय होगा।" : "Create login accounts with role, ID proof & photo. Users can log in only after Principal approval.")
+              : (uiLang === "Hindi" ? "लॉगिन विवरण, पहचान पत्र व फोटो सहित स्टाफ और शिक्षक प्रोफ़ाइल बनाएँ।" : "Create staff & teacher profiles with login credentials, ID proof & photo. Profiles go to the Principal for verification before login & attendance are enabled.")}
           </p>
         </div>
         <div className="welcome-actions">
@@ -3658,14 +3773,14 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
               type="button"
               className="button button-outline"
               disabled={!perms?.canExport}
-              title={!perms?.canExport ? "View only — Export permission required" : "Export CSV"}
+              title={!perms?.canExport ? "View only — Export permission required" : tr(uiLang, "Export CSV")}
               onClick={() => perms?.canExport && exportRowsToCsv(
                 isUserMode ? "users.csv" : "staff-teachers.csv",
-                ["Name", "Father Name", "Login ID", "Role", "Branch", "Gender", "Email ID", "ID Proof", "ID Proof Number", "Status"],
+                ["Name", "Father Name", "Login ID", "Roles", "Branch", "Gender", "Email ID", "Select ID proof", "ID proof number", "Status"].map((h) => tr(uiLang, h)),
                 filteredProfiles.map((p) => [p.name, p.fatherName, p.username, p.role || "Teacher", p.branchCode || "ALL", p.gender, p.email, p.idProofType, p.idProofNumber, p.isDeactivated ? "Deactivated" : p.status]),
               )}
             >
-              <Download size={14} /> Export CSV
+              <Download size={14} /> {tr(uiLang, "Export CSV")}
             </button>
           )}
           <button
@@ -3684,7 +3799,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
               }
             }}
           >
-            <Plus size={15} /> {formOpen ? "Hide form" : (isUserMode ? "Create user" : "Create staff & teacher")}
+            <Plus size={15} /> {formOpen ? tr(uiLang, "Hide form") : (isUserMode ? tr(uiLang, "Create user") : tr(uiLang, "Create staff & teacher"))}
           </button>
         </div>
       </div>
@@ -3735,22 +3850,15 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
             existingIdProofFileId={editingProfile?.idProofFileId || ""}
           />
           <div className="record-form-actions">
-            <button
-              type="button"
-              className="button button-outline"
-              onClick={() => {
-                resetFormState();
-                if (!editingProfile) setFormOpen(false);
-              }}
-            >
-              Cancel
+            <button type="button" className="button button-outline" onClick={() => { resetFormState(); if (!editingProfile) setFormOpen(false); }}>
+              {tr(uiLang, "Cancel")}
             </button>
             <button type="submit" className="button button-primary" disabled={saving}>
               {saving
-                ? (editingProfile ? "Updating..." : "Creating...")
+                ? (uiLang === "Hindi" ? "सेव हो रहा है..." : (editingProfile ? "Updating..." : "Creating..."))
                 : editingProfile
-                  ? "Update"
-                  : (isUserMode ? "Create user" : "Create staff & teacher")}
+                  ? (uiLang === "Hindi" ? "अपडेट करें" : "Update")
+                  : (isUserMode ? tr(uiLang, "Create user") : tr(uiLang, "Create staff & teacher"))}
             </button>
           </div>
         </form>
@@ -3758,18 +3866,18 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
 
       <div className="panel table-panel">
         <div className="table-toolbar">
-          <div className="table-tabs"><button className="table-tab-active">{isUserMode ? "Created users" : "Staff directory"} <span>{filteredProfiles.length}</span></button></div>
+          <div className="table-tabs"><button className="table-tab-active">{uiLang === "Hindi" ? (isUserMode ? "बने हुए यूज़र" : "स्टाफ सूची") : (isUserMode ? "Created users" : "Staff directory")} <span>{filteredProfiles.length}</span></button></div>
           <div className="table-actions">
             <label className="search-field">
               <Search size={15} />
               <input
-                placeholder={isUserMode ? "Search users..." : "Search staff & teachers..."}
+                placeholder={uiLang === "Hindi" ? (isUserMode ? "यूज़र खोजें..." : "स्टाफ व शिक्षक खोजें...") : (isUserMode ? "Search users..." : "Search staff & teachers...")}
                 value={search}
                 onChange={(event) => { setSearch(event.target.value); setPage(1); }}
               />
             </label>
             <label className="table-page-size">
-              Rows
+              {tr(uiLang, "Rows")}
               <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
                 <option value={5}>5</option>
                 <option value={10}>10</option>
@@ -3777,25 +3885,25 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
                 <option value={50}>50</option>
               </select>
             </label>
-            <button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button>
+            <button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button>
           </div>
         </div>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>NAME</th>
-                <th>FATHER NAME</th>
-                <th>LOGIN ID</th>
-                <th>ROLE</th>
-                <th>GENDER</th>
-                <th>EMAIL ID</th>
-                <th>ID PROOF</th>
-                <th>ID PROOF NUMBER</th>
-                <th>USER PROFILE</th>
-                <th>USER ID PROOF</th>
-                <th>VERIFICATION</th>
-                <th>ACTIONS</th>
+                <th>{tr(uiLang, "Name").toUpperCase()}</th>
+                <th>{tr(uiLang, "Father name").toUpperCase()}</th>
+                <th>{tr(uiLang, "Login ID").toUpperCase()}</th>
+                <th>{tr(uiLang, "Roles").toUpperCase()}</th>
+                <th>{tr(uiLang, "Gender").toUpperCase()}</th>
+                <th>{tr(uiLang, "Email ID").toUpperCase()}</th>
+                <th>{tr(uiLang, "ID proof type").toUpperCase()}</th>
+                <th>{tr(uiLang, "ID proof number").toUpperCase()}</th>
+                <th>{tr(uiLang, "User profile").toUpperCase()}</th>
+                <th>{tr(uiLang, "User ID proof").toUpperCase()}</th>
+                <th>{tr(uiLang, "Verification status").toUpperCase()}</th>
+                <th>{tr(uiLang, "Actions").toUpperCase()}</th>
               </tr>
             </thead>
             <tbody>
@@ -3873,17 +3981,17 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
                   </td>
                 </tr>
               ))}
-              {!loading && !filteredProfiles.length && <tr><td className="empty-row" colSpan="12">{profiles.length ? "No records match your search." : "No staff or user profiles created yet."}</td></tr>}
-              {loading && <tr><td className="empty-row" colSpan="12">Loading profiles…</td></tr>}
+              {!loading && !filteredProfiles.length && <tr><td className="empty-row" colSpan="12">{profiles.length ? (uiLang === "Hindi" ? "खोज के अनुसार कोई रिकॉर्ड नहीं मिला।" : "No records match your search.") : (uiLang === "Hindi" ? "अभी कोई प्रोफ़ाइल नहीं बनी है।" : "No staff or user profiles created yet.")}</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="12">{uiLang === "Hindi" ? "प्रोफ़ाइल लोड हो रही हैं..." : "Loading profiles…"}</td></tr>}
             </tbody>
           </table>
         </div>
         <div className="table-pagination">
-          <span>Showing <strong>{startRow}–{endRow}</strong> of <strong>{filteredProfiles.length}</strong> records</span>
+          <span>{uiLang === "Hindi" ? <><strong>{startRow}–{endRow}</strong> / <strong>{filteredProfiles.length}</strong> रिकॉर्ड</> : <>Showing <strong>{startRow}–{endRow}</strong> of <strong>{filteredProfiles.length}</strong> records</>}</span>
           <div className="pagination-controls">
-            <button type="button" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
-            <span className="pagination-page-label">Page {currentPage} of {totalPages}</span>
-            <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</button>
+            <button type="button" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{tr(uiLang, "Previous")}</button>
+            <span className="pagination-page-label">{uiLang === "Hindi" ? `पेज ${currentPage} / ${totalPages}` : `Page ${currentPage} of ${totalPages}`}</span>
+            <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>{tr(uiLang, "Next")}</button>
           </div>
         </div>
       </div>
@@ -3895,6 +4003,7 @@ function StaffProfilesPage({ mode = "staff", activeBranch, branches = [], erpCon
 }
 
 function VerifyTeachersPage({ perms, onContextChanged }) {
+  const { uiLang } = useContext(UiLangContext);
   const [pending, setPending] = useState([]);
   const [notes, setNotes] = useState({});
   const [search, setSearch] = useState("");
@@ -3975,13 +4084,15 @@ function VerifyTeachersPage({ perms, onContextChanged }) {
     <>
       <div className="page-title-row">
         <div>
-          <p className="eyebrow">HR & PAYROLL · PRINCIPAL VERIFICATION</p>
-          <h1>Verify teachers</h1>
+          <p className="eyebrow">{uiLang === "Hindi" ? "एचआर व वेतन · प्रधानाचार्य सत्यापन" : "HR & PAYROLL · PRINCIPAL VERIFICATION"}</p>
+          <h1>{tr(uiLang, "Verify teachers")}</h1>
           <p className="welcome-subtitle">
-            {pending.length} user{pending.length === 1 ? "" : "s"} waiting for approval. Created accounts can log in and mark attendance only after Principal approval.
+            {uiLang === "Hindi"
+              ? `${pending.length} उपयोगकर्ता स्वीकृति की प्रतीक्षा में हैं। बनाए गए खाते केवल प्रधानाचार्य की स्वीकृति के बाद ही लॉगिन व उपस्थिति दर्ज कर सकते हैं।`
+              : `${pending.length} user${pending.length === 1 ? "" : "s"} waiting for approval. Created accounts can log in and mark attendance only after Principal approval.`}
           </p>
         </div>
-        <button type="button" className="button button-outline" onClick={loadPending}><RefreshCw size={14} /> Refresh</button>
+        <button type="button" className="button button-outline" onClick={loadPending}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button>
       </div>
 
       {error && <div className="module-error" role="alert">{error}</div>}
@@ -3990,19 +4101,19 @@ function VerifyTeachersPage({ perms, onContextChanged }) {
       <div className="panel table-panel">
         <div className="table-toolbar">
           <div className="table-tabs">
-            <button className="table-tab-active">Pending approvals <span>{filteredPending.length}</span></button>
+            <button className="table-tab-active">{tr(uiLang, "Pending approvals")} <span>{filteredPending.length}</span></button>
           </div>
           <div className="table-actions">
             <label className="search-field">
               <Search size={15} />
               <input
-                placeholder="Search pending users..."
+                placeholder={uiLang === "Hindi" ? "लंबित यूज़र खोजें..." : "Search pending users..."}
                 value={search}
                 onChange={(event) => { setSearch(event.target.value); setPage(1); }}
               />
             </label>
             <label className="table-page-size">
-              Rows
+              {tr(uiLang, "Rows")}
               <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
                 <option value={5}>5</option>
                 <option value={10}>10</option>
@@ -4010,27 +4121,27 @@ function VerifyTeachersPage({ perms, onContextChanged }) {
                 <option value={50}>50</option>
               </select>
             </label>
-            <button type="button" className="filter-button" onClick={loadPending}><RefreshCw size={14} /> Refresh</button>
+            <button type="button" className="filter-button" onClick={loadPending}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button>
           </div>
         </div>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>NAME</th>
-                <th>FATHER NAME</th>
-                <th>MOTHER NAME</th>
-                <th>LOGIN ID</th>
-                <th>ROLE</th>
-                <th>GENDER</th>
-                <th>EMAIL ID</th>
-                <th>ID PROOF</th>
-                <th>ID PROOF NUMBER</th>
-                <th>ADDRESS</th>
-                <th>USER PROFILE</th>
-                <th>USER ID PROOF</th>
-                <th>NOTE</th>
-                <th>ACTIONS</th>
+                <th>{tr(uiLang, "Name").toUpperCase()}</th>
+                <th>{tr(uiLang, "Father name").toUpperCase()}</th>
+                <th>{tr(uiLang, "Mother name").toUpperCase()}</th>
+                <th>{tr(uiLang, "Login ID").toUpperCase()}</th>
+                <th>{tr(uiLang, "Roles").toUpperCase()}</th>
+                <th>{tr(uiLang, "Gender").toUpperCase()}</th>
+                <th>{tr(uiLang, "Email ID").toUpperCase()}</th>
+                <th>{tr(uiLang, "ID proof type").toUpperCase()}</th>
+                <th>{tr(uiLang, "ID proof number").toUpperCase()}</th>
+                <th>{tr(uiLang, "Address").toUpperCase()}</th>
+                <th>{tr(uiLang, "User profile").toUpperCase()}</th>
+                <th>{tr(uiLang, "User ID proof").toUpperCase()}</th>
+                <th>{tr(uiLang, "Note").toUpperCase()}</th>
+                <th>{tr(uiLang, "Actions").toUpperCase()}</th>
               </tr>
             </thead>
             <tbody>
@@ -4063,7 +4174,7 @@ function VerifyTeachersPage({ perms, onContextChanged }) {
                   <td>
                     <input
                       className="verify-table-note"
-                      placeholder="Optional note..."
+                      placeholder={uiLang === "Hindi" ? "टिप्पणी (वैकल्पिक)..." : "Optional note..."}
                       disabled={!canApprove}
                       value={notes[profile.accountId] || ""}
                       onChange={(event) => setNotes((current) => ({ ...current, [profile.accountId]: event.target.value }))}
@@ -4075,19 +4186,19 @@ function VerifyTeachersPage({ perms, onContextChanged }) {
                         type="button"
                         className="button button-outline verify-row-btn"
                         disabled={!canApprove || busyId === profile.accountId}
-                        title={!canApprove ? "View only — Approve permission required" : "Reject"}
+                        title={!canApprove ? "View only — Approve permission required" : tr(uiLang, "Reject")}
                         onClick={() => review(profile, "Rejected")}
                       >
-                        Reject
+                        {tr(uiLang, "Reject")}
                       </button>
                       <button
                         type="button"
                         className="button button-primary verify-row-btn"
                         disabled={!canApprove || busyId === profile.accountId}
-                        title={!canApprove ? "View only — Approve permission required" : "Approve"}
+                        title={!canApprove ? "View only — Approve permission required" : tr(uiLang, "Approve")}
                         onClick={() => review(profile, "Approved")}
                       >
-                        <Check size={13} /> {busyId === profile.accountId ? "Saving..." : "Approve"}
+                        <Check size={13} /> {busyId === profile.accountId ? tr(uiLang, "Saving...") : tr(uiLang, "Approve")}
                       </button>
                     </div>
                   </td>
@@ -4096,20 +4207,20 @@ function VerifyTeachersPage({ perms, onContextChanged }) {
               {!loading && !filteredPending.length && (
                 <tr>
                   <td className="empty-row" colSpan="14">
-                    {pending.length ? "No pending users match your search." : "All caught up! No users are currently waiting for approval."}
+                    {pending.length ? (uiLang === "Hindi" ? "खोज के अनुसार कोई लंबित यूज़र नहीं मिला।" : "No pending users match your search.") : (uiLang === "Hindi" ? "सब कुछ अपडेट है! अभी कोई यूज़र स्वीकृति की प्रतीक्षा में नहीं है।" : "All caught up! No users are currently waiting for approval.")}
                   </td>
                 </tr>
               )}
-              {loading && <tr><td className="empty-row" colSpan="14">Loading pending verifications…</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="14">{uiLang === "Hindi" ? "लंबित सत्यापन लोड हो रहे हैं..." : "Loading pending verifications…"}</td></tr>}
             </tbody>
           </table>
         </div>
         <div className="table-pagination">
-          <span>Showing <strong>{startRow}–{endRow}</strong> of <strong>{filteredPending.length}</strong> records</span>
+          <span>{uiLang === "Hindi" ? <><strong>{startRow}–{endRow}</strong> / <strong>{filteredPending.length}</strong> रिकॉर्ड</> : <>Showing <strong>{startRow}–{endRow}</strong> of <strong>{filteredPending.length}</strong> records</>}</span>
           <div className="pagination-controls">
-            <button type="button" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
-            <span className="pagination-page-label">Page {currentPage} of {totalPages}</span>
-            <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>Next</button>
+            <button type="button" disabled={currentPage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{tr(uiLang, "Previous")}</button>
+            <span className="pagination-page-label">{uiLang === "Hindi" ? `पेज ${currentPage} / ${totalPages}` : `Page ${currentPage} of ${totalPages}`}</span>
+            <button type="button" disabled={currentPage >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))}>{tr(uiLang, "Next")}</button>
           </div>
         </div>
       </div>
@@ -4120,6 +4231,7 @@ function VerifyTeachersPage({ perms, onContextChanged }) {
 }
 
 function StaffAttendanceHistoryPage({ activeBranch }) {
+  const { uiLang } = useContext(UiLangContext);
   const [employees, setEmployees] = useState([]);
   const [accountId, setAccountId] = useState("");
   const [fromDate, setFromDate] = useState(monthStartIsoDate);
@@ -4174,78 +4286,78 @@ function StaffAttendanceHistoryPage({ activeBranch }) {
     <>
       <div className="page-title-row">
         <div>
-          <p className="eyebrow">HR & PAYROLL · PRINCIPAL REPORT</p>
-          <h1>Staff attendance history</h1>
-          <p className="welcome-subtitle">Select an employee and date range to view punch-in, punch-out, and late arrival details.</p>
+          <p className="eyebrow">{uiLang === "Hindi" ? "एचआर व वेतन · प्रधानाचार्य रिपोर्ट" : "HR & PAYROLL · PRINCIPAL REPORT"}</p>
+          <h1>{tr(uiLang, "Staff attendance history")}</h1>
+          <p className="welcome-subtitle">{uiLang === "Hindi" ? "किसी कर्मचारी व तिथि सीमा को चुनकर पंच-इन, पंच-आउट और देरी का विवरण देखें।" : "Select an employee and date range to view punch-in, punch-out, and late arrival details."}</p>
         </div>
       </div>
 
       <form className="panel rbac-filter-panel history-filter-panel" onSubmit={handleSearch}>
         <label>
-          Employee
+          {tr(uiLang, "Employee")}
           <Autocomplete
             options={employees.filter((emp) => !emp.accountId.startsWith("emp:"))}
             getOptionLabel={(option) => `${option.displayName} (${option.role}${option.branchCode ? ` · ${option.branchCode}` : ""})`}
             value={employees.find((emp) => emp.accountId === accountId) || null}
             onChange={(_, nextOption) => setAccountId(nextOption ? nextOption.accountId : "")}
-            renderInput={(params) => <TextField {...params} size="small" placeholder="All employees (search...)" />}
+            renderInput={(params) => <TextField {...params} size="small" placeholder={uiLang === "Hindi" ? "सभी कर्मचारी (खोजें...)" : "All employees (search...)"} />}
           />
         </label>
         <label>
-          From date
+          {tr(uiLang, "From date")}
           <input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} required />
         </label>
         <label>
-          To date
+          {tr(uiLang, "To date")}
           <input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} required />
         </label>
         <label>
-          Per page
+          {tr(uiLang, "Per page")}
           <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
             <option value={10}>10</option>
             <option value={20}>20</option>
             <option value={50}>50</option>
           </select>
         </label>
-        <button type="submit" className="button button-primary"><Search size={14} /> Search</button>
+        <button type="submit" className="button button-primary"><Search size={14} /> {tr(uiLang, "Search")}</button>
       </form>
 
       {error && <div className="module-error" role="alert">{error}</div>}
 
       <div className="panel table-panel">
         <div className="table-toolbar">
-          <div className="table-tabs"><button className="table-tab-active">Attendance log <span>{history.totalCount}</span></button></div>
-          <div className="table-actions"><button type="button" className="filter-button" onClick={() => loadHistory(page, pageSize)}><RefreshCw size={14} /> Refresh</button></div>
+          <div className="table-tabs"><button className="table-tab-active">{uiLang === "Hindi" ? "उपस्थिति लॉग" : "Attendance log"} <span>{history.totalCount}</span></button></div>
+          <div className="table-actions"><button type="button" className="filter-button" onClick={() => loadHistory(page, pageSize)}><RefreshCw size={14} /> {tr(uiLang, "Refresh")}</button></div>
         </div>
         <div className="table-scroll">
           <table>
-            <thead><tr><th>EMPLOYEE</th><th>DATE</th><th>PUNCH IN</th><th>PUNCH OUT</th><th>LATE ARRIVAL</th><th>BRANCH</th></tr></thead>
+            <thead><tr><th>{tr(uiLang, "Employee").toUpperCase()}</th><th>{tr(uiLang, "Date").toUpperCase()}</th><th>{tr(uiLang, "Punch in").toUpperCase()}</th><th>{tr(uiLang, "Punch out").toUpperCase()}</th><th>{tr(uiLang, "Late arrival").toUpperCase()}</th><th>{tr(uiLang, "Branch").toUpperCase()}</th></tr></thead>
             <tbody>
               {history.items.map((row) => (
                 <tr key={row.id}>
                   <td><strong className="record-title">{row.teacherName}</strong></td>
                   <td>{row.date}</td>
                   <td>{formatPunchTime(row.checkInAt)}</td>
-                  <td>{row.checkOutAt ? formatPunchTime(row.checkOutAt) : "Not checked out"}</td>
+                  <td>{row.checkOutAt ? formatPunchTime(row.checkOutAt) : (uiLang === "Hindi" ? "चेक-आउट बाकी" : "Not checked out")}</td>
                   <td>
                     {row.lateMinutes > 0
-                      ? <span className="badge badge-amber"><i />{row.lateMinutes} min late</span>
-                      : <span className="badge badge-green"><i />On time</span>}
+                      ? <span className="badge badge-amber"><i />{row.lateMinutes} {uiLang === "Hindi" ? "मिनट देरी" : "min late"}</span>
+                      : <span className="badge badge-green"><i />{tr(uiLang, "On time")}</span>}
                   </td>
                   <td>{row.branchCode || "school"}</td>
                 </tr>
               ))}
-              {!loading && !history.items.length && <tr><td className="empty-row" colSpan="6">No attendance punches found for this selection.</td></tr>}
-              {loading && <tr><td className="empty-row" colSpan="6">Loading attendance history…</td></tr>}
+              {!loading && !history.items.length && <tr><td className="empty-row" colSpan="6">{uiLang === "Hindi" ? "इस तिथि सीमा में कोई उपस्थिति पंच नहीं मिला।" : "No attendance punches found for this selection."}</td></tr>}
+              {loading && <tr><td className="empty-row" colSpan="6">{uiLang === "Hindi" ? "उपस्थिति इतिहास लोड हो रहा है..." : "Loading attendance history…"}</td></tr>}
             </tbody>
           </table>
         </div>
         <div className="table-pagination">
-          <span>Showing <strong>{startRow}–{endRow}</strong> of <strong>{history.totalCount}</strong> records</span>
+          <span>{uiLang === "Hindi" ? <><strong>{startRow}–{endRow}</strong> / <strong>{history.totalCount}</strong> रिकॉर्ड</> : <>Showing <strong>{startRow}–{endRow}</strong> of <strong>{history.totalCount}</strong> records</>}</span>
           <div className="pagination-controls">
-            <button type="button" disabled={history.page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>Previous</button>
-            <span className="pagination-page-label">Page {history.page} of {history.totalPages}</span>
-            <button type="button" disabled={history.page >= history.totalPages} onClick={() => setPage((p) => Math.min(history.totalPages, p + 1))}>Next</button>
+            <button type="button" disabled={history.page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>{tr(uiLang, "Previous")}</button>
+            <span className="pagination-page-label">{uiLang === "Hindi" ? `पेज ${history.page} / ${history.totalPages}` : `Page ${history.page} of ${history.totalPages}`}</span>
+            <button type="button" disabled={history.page >= history.totalPages} onClick={() => setPage((p) => Math.min(history.totalPages, p + 1))}>{tr(uiLang, "Next")}</button>
           </div>
         </div>
       </div>
@@ -4602,6 +4714,7 @@ function GeofenceMapPage({ erpContext, activeBranch }) {
 }
 
 function RecordedLessonsPage({ module, perms, activeBranch, erpContext, dynamicOptions }) {
+  const { uiLang } = useContext(UiLangContext);
   const canCreate = !perms || perms.canCreate;
   const canDelete = !perms || perms.canDelete;
   const [lessons, setLessons] = useState([]);
@@ -4770,7 +4883,7 @@ function RecordedLessonsPage({ module, perms, activeBranch, erpContext, dynamicO
 
   return (
     <>
-      <div className="page-title-row"><div><p className="eyebrow">LEARNING MANAGEMENT · VIDEO LIBRARY</p><h1>Recorded lessons</h1><p className="welcome-subtitle">Record a lesson from your phone or computer camera, or upload an existing video.</p></div><button className="button button-primary" disabled={!canCreate} title={!canCreate ? "View only — Create permission required" : ""} onClick={() => { if (!canCreate) return; setError(""); setFormOpen((current) => !current); }}><Video size={15} /> Record or upload video</button></div>
+      <div className="page-title-row"><div><p className="eyebrow">{uiLang === "Hindi" ? "शिक्षा प्रबंधन · वीडियो पुस्तकालय" : "LEARNING MANAGEMENT · VIDEO LIBRARY"}</p><h1>{tr(uiLang, "Recorded lessons (Video)")}</h1><p className="welcome-subtitle">{uiLang === "Hindi" ? "फ़ोन या कंप्यूटर कैमरे से पाठ रिकॉर्ड करें या तैयार वीडियो अपलोड करें।" : "Record a lesson from your phone or computer camera, or upload an existing video."}</p></div><button className="button button-primary" disabled={!canCreate} title={!canCreate ? "View only — Create permission required" : ""} onClick={() => { if (!canCreate) return; setError(""); setFormOpen((current) => !current); }}><Video size={15} /> {uiLang === "Hindi" ? "वीडियो रिकॉर्ड / अपलोड करें" : "Record or upload video"}</button></div>
       <div className="module-insight"><div className="module-insight-icon"><Video size={18} /></div><div><strong>Phone & camera recording supported</strong><span>MP4, WebM, MOV, or M4V · Up to 500 MB per lesson.</span></div><button onClick={() => setReload((current) => current + 1)} aria-label="Refresh videos"><RefreshCw size={15} /></button></div>
       {error && <div className="module-error" role="alert">{error}</div>}
       {formOpen && canCreate && (

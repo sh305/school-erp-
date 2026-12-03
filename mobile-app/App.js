@@ -19,7 +19,8 @@ import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as SecureStore from "expo-secure-store";
 import { erpModuleCards, getRbacModuleMenus } from "../src/erpModules.js";
-import { uiText } from "../src/uiLabels.js";
+import { tr, uiText } from "../src/uiLabels.js";
+import { convertTrailingAsciiWordOnSpace, shouldEnableHindiTypingForField } from "../src/hindiTyping.js";
 import { getMobileNavigation, getMobilePage, lmsStudentCollections } from "./src/mobileNavigation.js";
 import { MobileSetupWizard } from "./src/MobileSetupWizard.js";
 import {
@@ -171,10 +172,19 @@ function AppShell() {
   const [portalRole, setPortalRole] = useState("Student");
   const [publicPage, setPublicPage] = useState("About");
   const [uiLang, setUiLang] = useState("English");
+  const [hindiTyping, setHindiTyping] = useState(false);
   const [wizardDismissed, setWizardDismissed] = useState(false);
 
   function toggleUiLang() {
-    setUiLang((curr) => (curr === "Hindi" ? "English" : "Hindi"));
+    setUiLang((curr) => {
+      const next = curr === "Hindi" ? "English" : "Hindi";
+      if (next === "Hindi") setHindiTyping(true);
+      return next;
+    });
+  }
+
+  function toggleHindiTyping() {
+    setHindiTyping((curr) => !curr);
   }
 
   async function refreshPublicSetup() {
@@ -331,22 +341,22 @@ function AppShell() {
   const headerTitle = screen === "wizard"
     ? uiText(uiLang, "wizardTitle")
     : screen === "page"
-      ? selectedLabel
+      ? tr(uiLang, selectedLabel)
       : screen === "module"
-        ? module?.label
+        ? tr(uiLang, module?.label)
         : screen === "modules"
-          ? "School modules"
+          ? tr(uiLang, "All modules")
           : screen === "login"
-            ? "ERP sign in"
+            ? (uiLang === "Hindi" ? "ईआरपी लॉगिन" : "ERP sign in")
             : screen === "portal"
               ? `${portalRole} portal`
               : screen === "admission"
-                ? "Admission enquiry"
+                ? tr(uiLang, "Admission enquiries")
                 : screen === "profile"
-                  ? "Your account"
+                  ? (uiLang === "Hindi" ? "आपका खाता" : "Your account")
                   : screen === "public"
                     ? publicPage
-                    : (activeSchoolName || "School ERP");
+                    : (activeSchoolName || tr(uiLang, "School ERP"));
 
   return (
     <SafeAreaView style={styles.safeRoot} edges={["top"]}>
@@ -371,7 +381,7 @@ function AppShell() {
         </View>
         {signedIn ? (
           <Pressable accessibilityRole="button" onPress={logout} style={styles.headerAction}>
-            <Text style={styles.headerActionText}>Sign out</Text>
+            <Text style={styles.headerActionText}>{tr(uiLang, "Sign out")}</Text>
           </Pressable>
         ) : (
           <Pressable accessibilityRole="button" onPress={openModules} style={styles.headerAction}>
@@ -408,7 +418,9 @@ function AppShell() {
             erpContext={erpContext}
             myPermissions={myPermissions}
             uiLang={uiLang}
+            hindiTyping={hindiTyping}
             onToggleLang={toggleUiLang}
+            onToggleHindiTyping={toggleHindiTyping}
             onOpenWizard={() => setScreen("wizard")}
             onContextChanged={refreshErpContext}
             onJump={jumpToMobileScreen}
@@ -420,6 +432,7 @@ function AppShell() {
             <MobileSetupWizard
               erpContext={erpContext}
               uiLang={uiLang}
+              hindiTyping={hindiTyping}
               styles={styles}
               onRefreshContext={refreshErpContext}
               onDone={() => { setWizardDismissed(true); setScreen("modules"); refreshErpContext(); }}
@@ -432,6 +445,7 @@ function AppShell() {
             module={module}
             erpContext={erpContext}
             navigation={moduleNavigation}
+            uiLang={uiLang}
             onOpenPage={(page) => { setSelectedPage(page); setScreen("page"); }}
           />
         )}
@@ -443,6 +457,7 @@ function AppShell() {
             erpContext={erpContext}
             myPermissions={myPermissions}
             uiLang={uiLang}
+            hindiTyping={hindiTyping}
             onJump={jumpToMobileScreen}
             onContextChanged={refreshErpContext}
             onBack={() => setScreen("module")}
@@ -678,14 +693,14 @@ function LoginScreen({ onLogin, onBack, expectedRole = "Administrator", initialE
   );
 }
 
-function ModulePicker({ account, erpContext, myPermissions, uiLang = "English", onToggleLang, onOpenWizard, onContextChanged, onJump, onSelect }) {
+function ModulePicker({ account, erpContext, myPermissions, uiLang = "English", hindiTyping = false, onToggleLang, onToggleHindiTyping, onOpenWizard, onContextChanged, onJump, onSelect }) {
   const [showAddons, setShowAddons] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoMsg, setDemoMsg] = useState("");
   const visibleModules = (showAddons ? erpModuleCards : erpModuleCards.filter((item) => !item.optional))
     .filter((item) => !item.disabled && canAccessMobileModule(item.id, myPermissions, account?.role));
-  const schoolLabel = (erpContext?.school?.name || "SCHOOL ERP").toUpperCase();
-  const sessionLabel = erpContext?.activeSession || "COMPLETE SCHOOL SETUP";
+  const schoolLabel = (erpContext?.school?.name || tr(uiLang, "School ERP")).toUpperCase();
+  const sessionLabel = erpContext?.activeSession || tr(uiLang, "Setup pending").toUpperCase();
   const canRunWizard = account?.role === "SuperAdmin" || account?.role === "Principal" || canAccessMobileModule("setup", myPermissions, account?.role);
 
   async function toggleDemoData(clear) {
@@ -710,9 +725,16 @@ function ModulePicker({ account, erpContext, myPermissions, uiLang = "English", 
           <Text style={styles.eyebrow}>{schoolLabel} · {sessionLabel}</Text>
           <Text style={styles.pageTitle}>{uiText(uiLang, "chooseModuleTitle")}</Text>
         </View>
-        <Pressable onPress={onToggleLang} style={styles.optionChip}>
-          <Text style={styles.optionText}>{uiLang === "Hindi" ? "EN / हिं ✓" : "EN / हिं"}</Text>
-        </Pressable>
+        <View style={{ flexDirection: "row", gap: 6 }}>
+          {onToggleHindiTyping && (
+            <Pressable onPress={onToggleHindiTyping} style={[styles.optionChip, hindiTyping && styles.optionChipActive]}>
+              <Text style={[styles.optionText, hindiTyping && styles.optionTextActive]}>{hindiTyping ? "अ हिं टाइप ✓" : "अ टाइप"}</Text>
+            </Pressable>
+          )}
+          <Pressable onPress={onToggleLang} style={[styles.optionChip, uiLang === "Hindi" && styles.optionChipActive]}>
+            <Text style={[styles.optionText, uiLang === "Hindi" && styles.optionTextActive]}>{uiLang === "Hindi" ? "EN / हिं ✓" : "EN / हिं"}</Text>
+          </Pressable>
+        </View>
       </View>
       <Text style={styles.bodyText}>{uiText(uiLang, "chooseModuleSub")}</Text>
 
@@ -726,27 +748,27 @@ function ModulePicker({ account, erpContext, myPermissions, uiLang = "English", 
           )}
           {canAccessMobileModule("hrms", myPermissions, account?.role) && (
             <Pressable onPress={() => onJump("hrms", "hrms-verify-teachers")} style={styles.optionChip}>
-              <Text style={styles.optionText}>Verify Teachers ({erpContext?.pendingApprovalsCount || 0})</Text>
+              <Text style={styles.optionText}>{tr(uiLang, "Verify teachers")} ({erpContext?.pendingApprovalsCount || 0})</Text>
             </Pressable>
           )}
           {canAccessMobileModule("finance", myPermissions, account?.role) && (
             <Pressable onPress={() => onJump("finance", "fee-collection")} style={styles.optionChip}>
-              <Text style={styles.optionText}>Collect Fee</Text>
+              <Text style={styles.optionText}>{tr(uiLang, "Fee collection & receipts")}</Text>
             </Pressable>
           )}
           {canAccessMobileModule("lms", myPermissions, account?.role) && (
             <Pressable onPress={() => onJump("lms", "auto-timetable-generation")} style={styles.optionChip}>
-              <Text style={styles.optionText}>Timetable</Text>
+              <Text style={styles.optionText}>{tr(uiLang, "Class timetable")}</Text>
             </Pressable>
           )}
           {account?.role === "SuperAdmin" && (
             <>
               <Pressable onPress={() => onJump("user-management", "role-menu-permissions")} style={styles.optionChip}>
-                <Text style={styles.optionText}>Menu Permissions</Text>
+                <Text style={styles.optionText}>{tr(uiLang, "Menu permissions")}</Text>
               </Pressable>
               <Pressable disabled={demoBusy} onPress={() => toggleDemoData(Boolean(erpContext?.hasDemoData))} style={styles.optionChip}>
                 <Text style={styles.optionText}>
-                  {demoBusy ? "Working…" : erpContext?.hasDemoData ? "Clear Demo Data" : "Load Demo Data"}
+                  {demoBusy ? tr(uiLang, "Saving...") : erpContext?.hasDemoData ? tr(uiLang, "Clear Demo Data") : tr(uiLang, "Load Sample Demo Data")}
                 </Text>
               </Pressable>
             </>
@@ -756,7 +778,7 @@ function ModulePicker({ account, erpContext, myPermissions, uiLang = "English", 
       </View>
 
       <Pressable onPress={() => setShowAddons((v) => !v)} style={[styles.secondaryButton, { marginBottom: 10 }]}>
-        <Text style={styles.secondaryButtonText}>{showAddons ? "Hide extra tools (Transport, Library, Hostel)" : "Show extra tools (Transport, Library, Hostel)"}</Text>
+        <Text style={styles.secondaryButtonText}>{showAddons ? tr(uiLang, "Hide extra tools (Transport, Library, Hostel)") : tr(uiLang, "Show extra tools (Transport, Library, Hostel)")}</Text>
       </Pressable>
 
       <View style={styles.moduleGrid}>
@@ -765,15 +787,15 @@ function ModulePicker({ account, erpContext, myPermissions, uiLang = "English", 
             <View style={[styles.moduleGlyph, { backgroundColor: moduleTones[index % moduleTones.length] }]}>
               <Text style={styles.moduleGlyphText}>{moduleGlyphs[item.id] || "◈"}</Text>
             </View>
-            <Text style={styles.cardTitle}>{item.label}</Text>
-            <Text style={styles.cardDetail}>{item.description}</Text>
-            <Text style={styles.moduleArrow}>Open module  ›</Text>
+            <Text style={styles.cardTitle}>{tr(uiLang, item.label)}</Text>
+            <Text style={styles.cardDetail}>{tr(uiLang, item.description)}</Text>
+            <Text style={styles.moduleArrow}>{tr(uiLang, "Open module  ›")}</Text>
           </Pressable>
         ))}
       </View>
       <View style={styles.infoCard}>
-        <Text style={styles.infoTitle}>Administrator workspace</Text>
-        <Text style={styles.bodyText}>Signed in as {account?.username}. Access is checked by the API.</Text>
+        <Text style={styles.infoTitle}>{tr(uiLang, "Administrator workspace")}</Text>
+        <Text style={styles.bodyText}>{uiLang === "Hindi" ? `लॉगिन यूज़र: ${account?.username}` : `Signed in as ${account?.username}. Access is checked by the API.`}</Text>
       </View>
     </PageScroll>
   );
@@ -793,89 +815,89 @@ const moduleGlyphs = {
   "user-management": "♙",
 };
 
-function ModuleScreen({ module, erpContext, navigation, onOpenPage }) {
-  const schoolLabel = (erpContext?.school?.name || "SCHOOL ERP").toUpperCase();
+function ModuleScreen({ module, erpContext, navigation, uiLang = "English", onOpenPage }) {
+  const schoolLabel = (erpContext?.school?.name || tr(uiLang, "School ERP")).toUpperCase();
   return (
     <PageScroll>
-      <Text style={styles.eyebrow}>{schoolLabel} · {module.label.toUpperCase()}</Text>
-      <Text style={styles.pageTitle}>{module.label} workspace</Text>
-      <Text style={styles.bodyText}>Live overview and module tools.</Text>
-      <MobileModuleDashboard moduleId={module.id} onNavigatePage={onOpenPage} />
+      <Text style={styles.eyebrow}>{schoolLabel} · {tr(uiLang, module.label).toUpperCase()}</Text>
+      <Text style={styles.pageTitle}>{tr(uiLang, `${module.label} workspace`)}</Text>
+      <Text style={styles.bodyText}>{tr(uiLang, "Live overview and module tools.")}</Text>
+      <MobileModuleDashboard moduleId={module.id} uiLang={uiLang} onNavigatePage={onOpenPage} />
       {navigation.map((group) => (
         <View key={group.label || group.id} style={styles.menuGroup}>
-          {!!group.label && <Text style={styles.groupTitle}>{group.label}</Text>}
+          {!!group.label && <Text style={styles.groupTitle}>{tr(uiLang, group.label)}</Text>}
           {group.items || group.children ? (
-            <MenuEntries entries={group.items || group.children} onSelect={onOpenPage} />
-          ) : group.id !== "dashboard" && !group.disabled ? <MenuCard item={group} onPress={() => onOpenPage(group)} /> : null}
+            <MenuEntries entries={group.items || group.children} uiLang={uiLang} onSelect={onOpenPage} />
+          ) : group.id !== "dashboard" && !group.disabled ? <MenuCard item={group} uiLang={uiLang} onPress={() => onOpenPage(group)} /> : null}
         </View>
       ))}
     </PageScroll>
   );
 }
 
-function MenuEntries({ entries, onSelect, depth = 0 }) {
+function MenuEntries({ entries, uiLang = "English", onSelect, depth = 0 }) {
   return entries?.map((entry) => (
     <View key={entry.id || entry.label} style={depth > 0 ? styles.nestedMenu : null}>
       {entry.children || entry.items ? (
         <View style={styles.subGroup}>
-          <Text style={styles.subGroupTitle}>{entry.label}</Text>
-          <MenuEntries entries={entry.children || entry.items} onSelect={onSelect} depth={depth + 1} />
+          <Text style={styles.subGroupTitle}>{tr(uiLang, entry.label)}</Text>
+          <MenuEntries entries={entry.children || entry.items} uiLang={uiLang} onSelect={onSelect} depth={depth + 1} />
         </View>
       ) : entry.id !== "dashboard" && !entry.disabled ? (
-        <MenuCard item={entry} onPress={() => onSelect(entry)} />
+        <MenuCard item={entry} uiLang={uiLang} onPress={() => onSelect(entry)} />
       ) : null}
     </View>
   ));
 }
 
-function MenuCard({ item, onPress }) {
+function MenuCard({ item, uiLang = "English", onPress }) {
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={styles.menuCard}>
-      <View style={styles.menuGlyph}><Text style={styles.menuGlyphText}>{(item.label || "M").slice(0, 1)}</Text></View>
+      <View style={styles.menuGlyph}><Text style={styles.menuGlyphText}>{(tr(uiLang, item.label) || "M").slice(0, 1)}</Text></View>
       <View style={styles.menuCardCopy}>
-        <Text style={styles.cardTitle} numberOfLines={2}>{item.label}</Text>
-        <Text style={styles.cardDetail}>{item.fields?.length || 0} fields · records</Text>
+        <Text style={styles.cardTitle} numberOfLines={2}>{tr(uiLang, item.label)}</Text>
+        <Text style={styles.cardDetail}>{item.fields?.length || 0} {uiLang === "Hindi" ? "फ़ील्ड · रिकॉर्ड" : "fields · records"}</Text>
       </View>
       <Text style={styles.cardArrow}>›</Text>
     </Pressable>
   );
 }
 
-function MenuPage({ module, page, account, erpContext, myPermissions, uiLang = "English", onJump, onContextChanged, onBack }) {
+function MenuPage({ module, page, account, erpContext, myPermissions, uiLang = "English", hindiTyping = false, onJump, onContextChanged, onBack }) {
   const perms = getMobileScreenPermissions(myPermissions, account?.role, page.id);
   if (!perms.canView) {
     return (
       <PageScroll>
-        <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {module.label}</Text></Pressable>
-        <NoticeCard title="Access restricted" body={`You do not have view permission for ${page.label}.`} />
+        <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {tr(uiLang, module.label)}</Text></Pressable>
+        <NoticeCard title={uiLang === "Hindi" ? "अनुमति सीमित" : "Access restricted"} body={uiLang === "Hindi" ? `आपको ${tr(uiLang, page.label)} देखने की अनुमति नहीं है।` : `You do not have view permission for ${page.label}.`} />
       </PageScroll>
     );
   }
   if (page.id.startsWith("hrms-")) {
-    return <HrmsScreen page={page} perms={perms} onBack={onBack} />;
+    return <HrmsScreen page={page} perms={perms} uiLang={uiLang} hindiTyping={hindiTyping} onBack={onBack} />;
   }
   if (page.id === "lms-student-doubts") {
-    return <DoubtScreen role="Teacher" onBack={onBack} />;
+    return <DoubtScreen role="Teacher" uiLang={uiLang} onBack={onBack} />;
   }
   if (page.id === "security-audit-logs") {
-    return <AuditScreen moduleId={page.id} onBack={onBack} />;
+    return <AuditScreen moduleId={page.id} uiLang={uiLang} onBack={onBack} />;
   }
   if (page.id === "role-menu-permissions") {
-    return <RolePermissionsScreen onBack={onBack} />;
+    return <RolePermissionsScreen uiLang={uiLang} onBack={onBack} />;
   }
   if (page.id === "user-accounts") {
-    return <StaffCreateScreen mode="user" perms={perms} onBack={onBack} />;
+    return <StaffCreateScreen mode="user" perms={perms} uiLang={uiLang} hindiTyping={hindiTyping} onBack={onBack} />;
   }
   if (page.id === "auto-timetable-generation") {
-    return <TimetableScreen perms={perms} erpContext={erpContext} onJump={onJump} onBack={onBack} />;
+    return <TimetableScreen perms={perms} erpContext={erpContext} uiLang={uiLang} onJump={onJump} onBack={onBack} />;
   }
   if (page.id === "recorded-lessons") {
-    return <RecordedLessonsScreen page={page} perms={perms} erpContext={erpContext} onBack={onBack} />;
+    return <RecordedLessonsScreen page={page} perms={perms} erpContext={erpContext} uiLang={uiLang} onBack={onBack} />;
   }
-  return <RecordManager module={page} parentModule={module} erpContext={erpContext} uiLang={uiLang} onJump={onJump} onContextChanged={onContextChanged} perms={perms} onBack={onBack} />;
+  return <RecordManager module={page} parentModule={module} erpContext={erpContext} uiLang={uiLang} hindiTyping={hindiTyping} onJump={onJump} onContextChanged={onContextChanged} perms={perms} onBack={onBack} />;
 }
 
-function RecordManager({ module, parentModule, erpContext, uiLang = "English", onJump, onContextChanged, perms, onBack }) {
+function RecordManager({ module, parentModule, erpContext, uiLang = "English", hindiTyping = false, onJump, onContextChanged, perms, onBack }) {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1068,20 +1090,23 @@ function RecordManager({ module, parentModule, erpContext, uiLang = "English", o
   const readOnly = Boolean(perms && !perms.canCreate && !perms.canEdit && !perms.canDelete);
   return (
     <PageScroll>
-      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {parentModule.label}</Text></Pressable>
-      <Text style={styles.eyebrow}>{parentModule.label.toUpperCase()} · WORKSPACE</Text>
-      <Text style={styles.pageTitle}>{module.label}</Text>
-      <Text style={styles.bodyText}>Create, review, and update this module's records.</Text>
+      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {tr(uiLang, parentModule.label)}</Text></Pressable>
+      <Text style={styles.eyebrow}>{tr(uiLang, parentModule.label).toUpperCase()} · {uiLang === "Hindi" ? "कार्यक्षेत्र" : "WORKSPACE"}</Text>
+      <Text style={styles.pageTitle}>{tr(uiLang, module.label)}</Text>
+      <Text style={styles.bodyText}>{tr(uiLang, "Create, review, and update this module's records.")}</Text>
       {readOnly && <NoticeCard title={uiText(uiLang, "viewOnlyBannerTitle")} body={uiText(uiLang, "viewOnlyBannerBody")} />}
       {!!notice && <Text style={styles.successText}>{notice}</Text>}
       {!!error && <ErrorCard error={error} onRetry={loadRecords} />}
       {formOpen && (editing ? (!perms || perms.canEdit) : (!perms || perms.canCreate)) ? (
         <View style={styles.panel}>
-          <Text style={styles.sectionTitle}>{editing ? "Edit record" : "New record"}</Text>
+          <Text style={styles.sectionTitle}>{editing ? (uiLang === "Hindi" ? "रिकॉर्ड संपादित करें" : "Edit record") : (uiLang === "Hindi" ? "नया रिकॉर्ड" : "New record")}</Text>
+          {hindiTyping && <Text style={styles.cardDetail}>अ हिंदी टाइपिंग चालू (जैसे: rahul + Space = राहुल)</Text>}
           {module.fields.map((field) => (
             <FormField
               key={field.name}
               field={field}
+              uiLang={uiLang}
+              hindiTyping={hindiTyping}
               optionsOverride={Object.hasOwn(mobileDynamicOptions, field.name) ? mobileDynamicOptions[field.name] : undefined}
               value={values[field.name] ?? ""}
               onGoToSetup={onJump ? () => onJump("setup", null) : undefined}
@@ -1089,31 +1114,32 @@ function RecordManager({ module, parentModule, erpContext, uiLang = "English", o
             />
           ))}
           <View style={styles.buttonRow}>
-            <SecondaryButton label="Cancel" onPress={() => setFormOpen(false)} />
-            <PrimaryButton label={saving ? "Saving…" : "Save record"} disabled={saving || (editing ? (perms && !perms.canEdit) : (perms && !perms.canCreate))} onPress={saveRecord} />
+            <SecondaryButton label={tr(uiLang, "Cancel")} onPress={() => setFormOpen(false)} />
+            <PrimaryButton label={saving ? tr(uiLang, "Saving...") : tr(uiLang, "Save record")} disabled={saving || (editing ? (perms && !perms.canEdit) : (perms && !perms.canCreate))} onPress={saveRecord} />
           </View>
         </View>
       ) : (
-        <PrimaryButton label="+  Add record" disabled={Boolean(perms && !perms.canCreate)} onPress={createRecord} />
+        <PrimaryButton label={`+  ${tr(uiLang, "Add record")}`} disabled={Boolean(perms && !perms.canCreate)} onPress={createRecord} />
       )}
       <View style={styles.recordsHeader}>
-        <Text style={styles.sectionTitle}>Saved records ({filtered.length})</Text>
-        <Pressable onPress={loadRecords}><Text style={styles.textButtonLabel}>Refresh</Text></Pressable>
+        <Text style={styles.sectionTitle}>{uiLang === "Hindi" ? `सेव किए गए रिकॉर्ड (${filtered.length})` : `Saved records (${filtered.length})`}</Text>
+        <Pressable onPress={loadRecords}><Text style={styles.textButtonLabel}>{tr(uiLang, "Refresh")}</Text></Pressable>
       </View>
       <TextInput
         value={search}
         onChangeText={(text) => { setSearch(text); setPage(1); }}
-        placeholder={`Search ${module.label.toLowerCase()}...`}
+        placeholder={tr(uiLang, `Search ${module.label.toLowerCase()}...`)}
         placeholderTextColor="#9aa69e"
         style={styles.searchBox}
       />
-      {loading ? <Text style={styles.bodyText}>Loading records…</Text> : filtered.length === 0 ? (
-        <EmptyCard message={records.length ? "No records match your search." : "No records yet. Add the first record to get started."} />
+      {loading ? <Text style={styles.bodyText}>{uiLang === "Hindi" ? "रिकॉर्ड लोड हो रहे हैं…" : "Loading records…"}</Text> : filtered.length === 0 ? (
+        <EmptyCard message={records.length ? (uiLang === "Hindi" ? "खोज के अनुसार कोई रिकॉर्ड नहीं मिला।" : "No records match your search.") : (uiLang === "Hindi" ? "अभी कोई रिकॉर्ड नहीं है। नया रिकॉर्ड जोड़ें।" : "No records yet. Add the first record to get started.")} />
       ) : paged.map((record) => (
         <RecordCard
           key={record.id || record.Id || record._id || record.title}
           record={record}
           module={module}
+          uiLang={uiLang}
           canEdit={!perms || perms.canEdit}
           canDelete={!perms || perms.canDelete}
           onView360={module.id === "student-directory" ? openStudent360 : undefined}
@@ -1123,33 +1149,33 @@ function RecordManager({ module, parentModule, erpContext, uiLang = "English", o
       ))}
       {filtered.length > pageSize ? (
         <View style={styles.paginationBar}>
-          <SecondaryButton label="Previous" disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
-          <Text style={styles.pageLabel}>Page {currentPage} of {totalPages}</Text>
-          <SecondaryButton label="Next" disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
+          <SecondaryButton label={tr(uiLang, "Previous")} disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
+          <Text style={styles.pageLabel}>{uiLang === "Hindi" ? `पेज ${currentPage} / ${totalPages}` : `Page ${currentPage} of ${totalPages}`}</Text>
+          <SecondaryButton label={tr(uiLang, "Next")} disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
         </View>
       ) : null}
       <Modal visible={Boolean(student360)} transparent animationType="fade" onRequestClose={() => setStudent360(null)}>
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <View style={styles.modalHeaderRow}>
-              <Text style={styles.sectionTitle}>Student 360° Summary</Text>
-              <Pressable onPress={() => setStudent360(null)}><Text style={styles.textButtonLabel}>Close</Text></Pressable>
+              <Text style={styles.sectionTitle}>{tr(uiLang, "Student 360° Summary")}</Text>
+              <Pressable onPress={() => setStudent360(null)}><Text style={styles.textButtonLabel}>{uiLang === "Hindi" ? "बंद करें" : "Close"}</Text></Pressable>
             </View>
             {student360 && (
               <ScrollView style={{ maxHeight: 380 }}>
                 <Text style={styles.recordTitle}>{student360.fields?.fullName || student360.title}</Text>
-                <Text style={styles.recordDetail}>ID: {student360.fields?.studentNumber || "—"} · {student360.fields?.grade || "—"} ({student360.fields?.section || "—"})</Text>
-                <Text style={styles.recordDetail}>Guardian: {student360.fields?.guardian || "—"} · {student360.fields?.phone || "—"}</Text>
-                {student360Loading ? <Text style={styles.bodyText}>Loading linked records…</Text> : (
+                <Text style={styles.recordDetail}>{tr(uiLang, "Student ID")}: {student360.fields?.studentNumber || "—"} · {student360.fields?.grade || "—"} ({student360.fields?.section || "—"})</Text>
+                <Text style={styles.recordDetail}>{tr(uiLang, "Parent / guardian")}: {student360.fields?.guardian || "—"} · {student360.fields?.phone || "—"}</Text>
+                {student360Loading ? <Text style={styles.bodyText}>{uiLang === "Hindi" ? "जानकारी लोड हो रही है…" : "Loading linked records…"}</Text> : (
                   <>
-                    <Text style={[styles.cardTitle, { marginTop: 10 }]}>Fee Receipts ({student360Data.fees.length})</Text>
-                    {student360Data.fees.length ? student360Data.fees.slice(0, 3).map((f) => <Text key={f.id} style={styles.recordDetail}>• {f.fields?.receiptNumber || f.title}: {f.fields?.amountPaid || "—"}</Text>) : <Text style={styles.bodyText}>No fee receipts yet.</Text>}
-                    <Text style={[styles.cardTitle, { marginTop: 8 }]}>Library ({student360Data.library.length})</Text>
-                    {student360Data.library.length ? student360Data.library.slice(0, 3).map((l) => <Text key={l.id} style={styles.recordDetail}>• {l.fields?.bookTitle || l.title} ({l.fields?.status || "Issued"})</Text>) : <Text style={styles.bodyText}>No books issued.</Text>}
-                    <Text style={[styles.cardTitle, { marginTop: 8 }]}>Transport & Hostel ({student360Data.transport.length + student360Data.hostel.length})</Text>
-                    {student360Data.transport.map((t) => <Text key={t.id} style={styles.recordDetail}>• Route: {t.fields?.routeName || t.title}</Text>)}
-                    {student360Data.hostel.map((h) => <Text key={h.id} style={styles.recordDetail}>• Hostel: {h.fields?.hostelName || h.title} (Room {h.fields?.roomNumber || "—"})</Text>)}
-                    {student360Data.transport.length + student360Data.hostel.length === 0 && <Text style={styles.bodyText}>None assigned.</Text>}
+                    <Text style={[styles.cardTitle, { marginTop: 10 }]}>{uiLang === "Hindi" ? "फीस रसीदें" : "Fee Receipts"} ({student360Data.fees.length})</Text>
+                    {student360Data.fees.length ? student360Data.fees.slice(0, 3).map((f) => <Text key={f.id} style={styles.recordDetail}>• {f.fields?.receiptNumber || f.title}: {f.fields?.amountPaid || "—"}</Text>) : <Text style={styles.bodyText}>{uiLang === "Hindi" ? "कोई फीस रसीद नहीं मिली।" : "No fee receipts yet."}</Text>}
+                    <Text style={[styles.cardTitle, { marginTop: 8 }]}>{tr(uiLang, "Library")} ({student360Data.library.length})</Text>
+                    {student360Data.library.length ? student360Data.library.slice(0, 3).map((l) => <Text key={l.id} style={styles.recordDetail}>• {l.fields?.bookTitle || l.title} ({tr(uiLang, l.fields?.status || "Issued")})</Text>) : <Text style={styles.bodyText}>{uiLang === "Hindi" ? "कोई किताब जारी नहीं।" : "No books issued."}</Text>}
+                    <Text style={[styles.cardTitle, { marginTop: 8 }]}>{uiLang === "Hindi" ? "परिवहन व छात्रावास" : "Transport & Hostel"} ({student360Data.transport.length + student360Data.hostel.length})</Text>
+                    {student360Data.transport.map((t) => <Text key={t.id} style={styles.recordDetail}>• {tr(uiLang, "Route name")}: {t.fields?.routeName || t.title}</Text>)}
+                    {student360Data.hostel.map((h) => <Text key={h.id} style={styles.recordDetail}>• {tr(uiLang, "Hostel")}: {h.fields?.hostelName || h.title} ({tr(uiLang, "Room number")} {h.fields?.roomNumber || "—"})</Text>)}
+                    {student360Data.transport.length + student360Data.hostel.length === 0 && <Text style={styles.bodyText}>{uiLang === "Hindi" ? "कोई आवंटन नहीं।" : "None assigned."}</Text>}
                   </>
                 )}
               </ScrollView>
@@ -1161,13 +1187,15 @@ function RecordManager({ module, parentModule, erpContext, uiLang = "English", o
   );
 }
 
-function FormField({ field, optionsOverride, value, onChange, onGoToSetup }) {
+function FormField({ field, uiLang = "English", hindiTyping = false, optionsOverride, value, onChange, onGoToSetup }) {
+  const canPhonetic = hindiTyping && shouldEnableHindiTypingForField(field.name, field.type);
+  const emit = (val) => onChange(canPhonetic && typeof val === "string" ? convertTrailingAsciiWordOnSpace(val) : val);
   if (field.type === "toggle") {
     const enabled = value === "true";
     return (
       <Pressable accessibilityRole="switch" accessibilityState={{ checked: enabled }} onPress={() => onChange(enabled ? "false" : "true")} style={styles.toggleField}>
-        <Text style={styles.inputLabel}>{field.label}</Text>
-        <Text style={[styles.toggleValue, enabled && styles.toggleValueOn]}>{enabled ? "On" : "Off"}</Text>
+        <Text style={styles.inputLabel}>{tr(uiLang, field.label)}</Text>
+        <Text style={[styles.toggleValue, enabled && styles.toggleValueOn]}>{enabled ? (uiLang === "Hindi" ? "चालू" : "On") : (uiLang === "Hindi" ? "बंद" : "Off")}</Text>
       </Pressable>
     );
   }
@@ -1175,16 +1203,16 @@ function FormField({ field, optionsOverride, value, onChange, onGoToSetup }) {
   const selected = field.multiple ? String(value).split(", ").filter(Boolean) : [];
   return (
     <View style={styles.fieldWrap}>
-      <Text style={styles.inputLabel}>{field.label}{field.required ? " *" : ""}</Text>
+      <Text style={styles.inputLabel}>{tr(uiLang, field.label)}{field.required ? " *" : ""}</Text>
       <TextInput
-        accessibilityLabel={field.label}
+        accessibilityLabel={tr(uiLang, field.label)}
         autoCapitalize={field.type === "email" ? "none" : "sentences"}
         keyboardType={field.type === "number" ? "decimal-pad" : field.type === "email" ? "email-address" : field.type === "tel" ? "phone-pad" : "default"}
         multiline={field.type === "multiline"}
-        placeholder={field.setupDriven && !effectiveOptions?.length ? "Configure in School Setup first (or type)" : effectiveOptions?.length ? "Choose an option below or type" : field.label}
+        placeholder={field.setupDriven && !effectiveOptions?.length ? (uiLang === "Hindi" ? "पहले स्कूल सेटअप में भरें (या यहाँ लिखें)" : "Configure in School Setup first (or type)") : effectiveOptions?.length ? (uiLang === "Hindi" ? "नीचे से चुनें या टाइप करें" : "Choose an option below or type") : tr(uiLang, field.label)}
         placeholderTextColor="#9aa69e"
         value={value}
-        onChangeText={onChange}
+        onChangeText={emit}
         style={field.type === "multiline" ? [styles.input, styles.multilineInput] : styles.input}
       />
       {effectiveOptions?.length ? (
@@ -1204,7 +1232,7 @@ function FormField({ field, optionsOverride, value, onChange, onGoToSetup }) {
                 }}
                 style={[styles.optionChip, active && styles.optionChipActive]}
               >
-                <Text style={[styles.optionText, active && styles.optionTextActive]}>{option}</Text>
+                <Text style={[styles.optionText, active && styles.optionTextActive]}>{tr(uiLang, String(option))}</Text>
               </Pressable>
             );
           })}
@@ -1212,14 +1240,14 @@ function FormField({ field, optionsOverride, value, onChange, onGoToSetup }) {
       ) : null}
       {field.setupDriven && !effectiveOptions?.length && onGoToSetup ? (
         <Pressable onPress={onGoToSetup} style={{ marginTop: 4 }}>
-          <Text style={styles.textButtonLabel}>Go to School Setup ›</Text>
+          <Text style={styles.textButtonLabel}>{tr(uiLang, "Go to School Setup →")}</Text>
         </Pressable>
       ) : null}
     </View>
   );
 }
 
-function RolePermissionsScreen({ onBack }) {
+function RolePermissionsScreen({ uiLang = "English", onBack }) {
   const [users, setUsers] = useState([]);
   const [records, setRecords] = useState([]);
   const [selectedUserId, setSelectedUserId] = useState("");
@@ -1405,14 +1433,14 @@ function RolePermissionsScreen({ onBack }) {
 
   return (
     <PageScroll>
-      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  User & Access Management</Text></Pressable>
-      <Text style={styles.eyebrow}>USER & ACCESS · USER PERMISSIONS</Text>
-      <Text style={styles.pageTitle}>Menu permissions</Text>
-      <NoticeCard title="Live user permissions" body="Only Principal-approved active users appear here. Selecting a user auto-loads their assigned permissions across menus." />
+      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {tr(uiLang, "Users & Branch Access")}</Text></Pressable>
+      <Text style={styles.eyebrow}>{uiLang === "Hindi" ? "यूज़र व एक्सेस · अनुमतियाँ" : "USER & ACCESS · USER PERMISSIONS"}</Text>
+      <Text style={styles.pageTitle}>{tr(uiLang, "Menu permissions")}</Text>
+      <NoticeCard title={uiLang === "Hindi" ? "लाइव यूज़र अनुमतियाँ" : "Live user permissions"} body={uiLang === "Hindi" ? "यहाँ केवल प्रधानाचार्य द्वारा स्वीकृत सक्रिय यूज़र दिखते हैं।" : "Only Principal-approved active users appear here. Selecting a user auto-loads their assigned permissions across menus."} />
       {!!notice && <Text style={styles.successText}>{notice}</Text>}
       {!!error && <ErrorCard error={error} onRetry={loadData} />}
-      <FieldInput label="Search approved user" value={userSearch} onChangeText={setUserSearch} />
-      <Text style={styles.inputLabel}>Selected user</Text>
+      <FieldInput label={uiLang === "Hindi" ? "स्वीकृत यूज़र खोजें" : "Search approved user"} value={userSearch} onChangeText={setUserSearch} />
+      <Text style={styles.inputLabel}>{tr(uiLang, "Selected user")}</Text>
       <View style={styles.optionWrap}>
         {filteredUsers.map((entry) => (
           <Pressable
@@ -1427,12 +1455,12 @@ function RolePermissionsScreen({ onBack }) {
         ))}
       </View>
       <FieldInput
-        label="Assigned role (read-only)"
+        label={uiLang === "Hindi" ? "निर्धारित रोल" : "Assigned role (read-only)"}
         value={selectedUser?.role || ""}
         editable={false}
         selectTextOnFocus={false}
       />
-      <Text style={styles.inputLabel}>Filter by module</Text>
+      <Text style={styles.inputLabel}>{tr(uiLang, "Filter by module")}</Text>
       <View style={styles.optionWrap}>
         {modules.map((mod) => (
           <Pressable
@@ -1440,23 +1468,23 @@ function RolePermissionsScreen({ onBack }) {
             onPress={() => setSelectedModuleId(mod.id)}
             style={[styles.optionChip, selectedModuleId === mod.id && styles.optionChipActive]}
           >
-            <Text style={[styles.optionText, selectedModuleId === mod.id && styles.optionTextActive]}>{mod.label}</Text>
+            <Text style={[styles.optionText, selectedModuleId === mod.id && styles.optionTextActive]}>{tr(uiLang, mod.label)}</Text>
           </Pressable>
         ))}
       </View>
-      <FieldInput label="Search menu name" value={menuSearch} onChangeText={setMenuSearch} placeholder="e.g. Fee, Attendance..." />
-      <Text style={styles.inputLabel}>Quick presets</Text>
+      <FieldInput label={tr(uiLang, "Search menu name")} value={menuSearch} onChangeText={setMenuSearch} placeholder="e.g. Fee, Attendance..." />
+      <Text style={styles.inputLabel}>{tr(uiLang, "Quick presets")}</Text>
       <View style={styles.optionWrap}>
-        <Pressable onPress={() => setMenusMode(visibleMenus, "all")} style={styles.optionChip}><Text style={styles.optionText}>Full Access</Text></Pressable>
-        <Pressable onPress={() => setMenusMode(visibleMenus, "staff")} style={styles.optionChip}><Text style={styles.optionText}>Staff (View+Add+Edit)</Text></Pressable>
-        <Pressable onPress={() => setMenusMode(visibleMenus, "view")} style={styles.optionChip}><Text style={styles.optionText}>View-Only</Text></Pressable>
-        <Pressable onPress={() => setMenusMode(visibleMenus, "none")} style={styles.optionChip}><Text style={styles.dangerLabel}>No Access</Text></Pressable>
+        <Pressable onPress={() => setMenusMode(visibleMenus, "all")} style={styles.optionChip}><Text style={styles.optionText}>{tr(uiLang, "Full Access")}</Text></Pressable>
+        <Pressable onPress={() => setMenusMode(visibleMenus, "staff")} style={styles.optionChip}><Text style={styles.optionText}>{tr(uiLang, "Staff (View+Add+Edit)")}</Text></Pressable>
+        <Pressable onPress={() => setMenusMode(visibleMenus, "view")} style={styles.optionChip}><Text style={styles.optionText}>{tr(uiLang, "View-Only")}</Text></Pressable>
+        <Pressable onPress={() => setMenusMode(visibleMenus, "none")} style={styles.optionChip}><Text style={styles.dangerLabel}>{tr(uiLang, "No Access")}</Text></Pressable>
       </View>
-      {loading ? <Text style={styles.bodyText}>Loading approved users and permissions…</Text> : visibleMenus.map((menu) => {
+      {loading ? <Text style={styles.bodyText}>{uiLang === "Hindi" ? "अनुमतियाँ लोड हो रही हैं…" : "Loading approved users and permissions…"}</Text> : visibleMenus.map((menu) => {
         const permission = permissions[menu.id] || {};
         return (
           <View key={menu.id} style={styles.permissionCard}>
-            <Text style={styles.cardTitle}>{menu.label}</Text>
+            <Text style={styles.cardTitle}>{tr(uiLang, menu.label)}</Text>
             <View style={styles.permissionActions}>
               {actions.map(([key, label]) => {
                 const checked = Boolean(permission[key]);
@@ -1471,7 +1499,7 @@ function RolePermissionsScreen({ onBack }) {
                     style={[styles.permissionAction, checked && styles.permissionActionChecked, disabled && styles.permissionActionDisabled]}
                   >
                     <Text style={[styles.permissionMark, checked && styles.optionTextActive]}>{checked ? "✓" : "○"}</Text>
-                    <Text style={[styles.permissionLabel, checked && styles.optionTextActive]}>{label}</Text>
+                    <Text style={[styles.permissionLabel, checked && styles.optionTextActive]}>{tr(uiLang, label)}</Text>
                   </Pressable>
                 );
               })}
@@ -1479,31 +1507,31 @@ function RolePermissionsScreen({ onBack }) {
           </View>
         );
       })}
-      <PrimaryButton label={saving ? "Saving permissions…" : "Save permissions"} disabled={saving || !selectedUser || dirty.size === 0} onPress={savePermissions} />
+      <PrimaryButton label={saving ? tr(uiLang, "Saving...") : tr(uiLang, "Save permission matrix")} disabled={saving || !selectedUser || dirty.size === 0} onPress={savePermissions} />
     </PageScroll>
   );
 }
 
-function RecordCard({ record, module, canEdit = true, canDelete = true, onView360, onEdit, onDelete }) {
+function RecordCard({ record, module, uiLang = "English", canEdit = true, canDelete = true, onView360, onEdit, onDelete }) {
   const fields = module.fields.filter((field) => record.fields?.[field.name]).slice(0, 3);
   return (
     <View style={styles.recordCard}>
       <Text style={styles.recordTitle}>{record.title || "Untitled record"}</Text>
       {fields.map((field) => (
         <Text key={field.name} style={styles.recordDetail} numberOfLines={2}>
-          <Text style={styles.recordDetailStrong}>{field.label}: </Text>{record.fields[field.name]}
+          <Text style={styles.recordDetailStrong}>{tr(uiLang, field.label)}: </Text>{tr(uiLang, String(record.fields[field.name]))}
         </Text>
       ))}
       <View style={styles.recordActions}>
-        {onView360 && <Pressable onPress={() => onView360(record)}><Text style={styles.textButtonLabel}>View 360°</Text></Pressable>}
-        <Pressable disabled={!canEdit} style={!canEdit ? { opacity: 0.4 } : null} onPress={() => canEdit && onEdit(record)}><Text style={styles.textButtonLabel}>Edit</Text></Pressable>
-        <Pressable disabled={!canDelete} style={!canDelete ? { opacity: 0.4 } : null} onPress={() => canDelete && onDelete(record)}><Text style={styles.dangerLabel}>Delete</Text></Pressable>
+        {onView360 && <Pressable onPress={() => onView360(record)}><Text style={styles.textButtonLabel}>{tr(uiLang, "View 360°")}</Text></Pressable>}
+        <Pressable disabled={!canEdit} style={!canEdit ? { opacity: 0.4 } : null} onPress={() => canEdit && onEdit(record)}><Text style={styles.textButtonLabel}>{tr(uiLang, "Edit")}</Text></Pressable>
+        <Pressable disabled={!canDelete} style={!canDelete ? { opacity: 0.4 } : null} onPress={() => canDelete && onDelete(record)}><Text style={styles.dangerLabel}>{tr(uiLang, "Delete")}</Text></Pressable>
       </View>
     </View>
   );
 }
 
-function AuditScreen({ moduleId, onBack }) {
+function AuditScreen({ moduleId, uiLang = "English", onBack }) {
   const [records, setRecords] = useState([]);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -1533,20 +1561,20 @@ function AuditScreen({ moduleId, onBack }) {
 
   return (
     <PageScroll>
-      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  User & Access Management</Text></Pressable>
-      <Text style={styles.eyebrow}>USER & ACCESS · SECURITY</Text>
-      <Text style={styles.pageTitle}>Login history & audit logs</Text>
-      <NoticeCard title="Live security audit history" body="Tracks user logins, failed logins, password views, account deactivations, approvals, and permission/branch updates." />
+      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {tr(uiLang, "Users & Branch Access")}</Text></Pressable>
+      <Text style={styles.eyebrow}>{uiLang === "Hindi" ? "यूज़र व सुरक्षा · लॉग्स" : "USER & ACCESS · SECURITY"}</Text>
+      <Text style={styles.pageTitle}>{tr(uiLang, "Login history & audit logs")}</Text>
+      <NoticeCard title={uiLang === "Hindi" ? "लाइव सुरक्षा ऑडिट इतिहास" : "Live security audit history"} body={uiLang === "Hindi" ? "सभी लॉगिन, पासवर्ड व्यू, स्वीकृति व अनुमति बदलाव यहाँ रिकॉर्ड होते हैं।" : "Tracks user logins, failed logins, password views, account deactivations, approvals, and permission/branch updates."} />
       <TextInput
         value={search}
         onChangeText={(text) => { setSearch(text); setPage(1); }}
-        placeholder="Search user, event or status..."
+        placeholder={uiLang === "Hindi" ? "यूज़र, इवेंट या स्थिति खोजें..." : "Search user, event or status..."}
         placeholderTextColor="#9aa69e"
         style={styles.searchBox}
       />
       {!!error && <ErrorCard error={error} onRetry={load} />}
-      {loading ? <Text style={styles.bodyText}>Loading audit events…</Text> : filtered.length === 0 ? (
-        <EmptyCard message={records.length ? "No audit events match your search." : "No audit events have been recorded."} />
+      {loading ? <Text style={styles.bodyText}>{uiLang === "Hindi" ? "ऑडिट लॉग लोड हो रहे हैं…" : "Loading audit events…"}</Text> : filtered.length === 0 ? (
+        <EmptyCard message={records.length ? (uiLang === "Hindi" ? "खोज के अनुसार कोई लॉग नहीं मिला।" : "No audit events match your search.") : (uiLang === "Hindi" ? "अभी कोई ऑडिट लॉग नहीं है।" : "No audit events have been recorded.")} />
       ) : paged.map((record) => (
         <View key={record.id || record.Id || record.title} style={styles.recordCard}>
           <Text style={styles.recordTitle}>{record.fields?.eventType || record.title || "Audit event"}</Text>
@@ -1555,16 +1583,16 @@ function AuditScreen({ moduleId, onBack }) {
       ))}
       {filtered.length > pageSize ? (
         <View style={styles.paginationBar}>
-          <SecondaryButton label="Previous" disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
-          <Text style={styles.pageLabel}>Page {currentPage} of {totalPages}</Text>
-          <SecondaryButton label="Next" disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
+          <SecondaryButton label={tr(uiLang, "Previous")} disabled={currentPage <= 1} onPress={() => setPage((c) => Math.max(1, c - 1))} />
+          <Text style={styles.pageLabel}>{uiLang === "Hindi" ? `पेज ${currentPage} / ${totalPages}` : `Page ${currentPage} of ${totalPages}`}</Text>
+          <SecondaryButton label={tr(uiLang, "Next")} disabled={currentPage >= totalPages} onPress={() => setPage((c) => Math.min(totalPages, c + 1))} />
         </View>
       ) : null}
     </PageScroll>
   );
 }
 
-function TimetableScreen({ perms, erpContext, onJump, onBack }) {
+function TimetableScreen({ perms, erpContext, uiLang = "English", onJump, onBack }) {
   const configuredSessions = erpContext?.sessions || [];
   const defaultSession = erpContext?.activeSession || configuredSessions[0] || "";
   const [academicYear, setAcademicYear] = useState(defaultSession);
@@ -1635,10 +1663,10 @@ function TimetableScreen({ perms, erpContext, onJump, onBack }) {
 
   return (
     <PageScroll>
-      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  LMS</Text></Pressable>
-      <Text style={styles.eyebrow}>LMS · TIMETABLE</Text>
-      <Text style={styles.pageTitle}>Automatic timetable</Text>
-      <FieldInput label="Academic year" value={academicYear} onChangeText={setAcademicYear} />
+      <Pressable onPress={onBack} style={styles.backLink}><Text style={styles.backLinkText}>‹  {tr(uiLang, "Academics & LMS")}</Text></Pressable>
+      <Text style={styles.eyebrow}>{uiLang === "Hindi" ? "शिक्षा व एलएमएस · टाइमटेबल" : "LMS · TIMETABLE"}</Text>
+      <Text style={styles.pageTitle}>{tr(uiLang, "Automatic timetable generation")}</Text>
+      <FieldInput label={tr(uiLang, "Academic year")} value={academicYear} onChangeText={setAcademicYear} />
       {configuredSessions.length > 0 && (
         <View style={styles.optionWrap}>
           {configuredSessions.map((session) => (
@@ -1649,30 +1677,30 @@ function TimetableScreen({ perms, erpContext, onJump, onBack }) {
         </View>
       )}
       <View style={styles.fieldRow}>
-        <FieldInput style={styles.fieldRowItem} label="Periods per day" value={periodsPerDay} onChangeText={setPeriodsPerDay} keyboardType="number-pad" />
-        <FieldInput style={styles.fieldRowItem} label="Period length (min)" value={periodLengthMinutes} onChangeText={setPeriodLengthMinutes} keyboardType="number-pad" />
+        <FieldInput style={styles.fieldRowItem} label={tr(uiLang, "Periods per day")} value={periodsPerDay} onChangeText={setPeriodsPerDay} keyboardType="number-pad" />
+        <FieldInput style={styles.fieldRowItem} label={uiLang === "Hindi" ? "पीरियड अवधि (मिनट)" : "Period length (min)"} value={periodLengthMinutes} onChangeText={setPeriodLengthMinutes} keyboardType="number-pad" />
       </View>
       <View style={styles.fieldRow}>
-        <FieldInput style={styles.fieldRowItem} label="School starts" value={schoolStartTime} onChangeText={setSchoolStartTime} />
-        <FieldInput style={styles.fieldRowItem} label="Lunch starts" value={lunchStartTime} onChangeText={setLunchStartTime} />
+        <FieldInput style={styles.fieldRowItem} label={uiLang === "Hindi" ? "स्कूल शुरू समय" : "School starts"} value={schoolStartTime} onChangeText={setSchoolStartTime} />
+        <FieldInput style={styles.fieldRowItem} label={uiLang === "Hindi" ? "लंच शुरू" : "Lunch starts"} value={lunchStartTime} onChangeText={setLunchStartTime} />
       </View>
-      <FieldInput label="Lunch ends" value={lunchEndTime} onChangeText={setLunchEndTime} />
-      <Text style={styles.inputLabel}>School days</Text>
+      <FieldInput label={uiLang === "Hindi" ? "लंच समाप्त" : "Lunch ends"} value={lunchEndTime} onChangeText={setLunchEndTime} />
+      <Text style={styles.inputLabel}>{tr(uiLang, "School days")}</Text>
       <View style={styles.optionWrap}>
         {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => {
           const active = schoolDays.includes(day);
-          return <Pressable key={day} onPress={() => setSchoolDays(active ? schoolDays.filter((item) => item !== day) : [...schoolDays, day])} style={[styles.optionChip, active && styles.optionChipActive]}><Text style={[styles.optionText, active && styles.optionTextActive]}>{day}</Text></Pressable>;
+          return <Pressable key={day} onPress={() => setSchoolDays(active ? schoolDays.filter((item) => item !== day) : [...schoolDays, day])} style={[styles.optionChip, active && styles.optionChipActive]}><Text style={[styles.optionText, active && styles.optionTextActive]}>{tr(uiLang, day)}</Text></Pressable>;
         })}
       </View>
       {!!error && (
         <>
           <ErrorCard error={error} onRetry={loadTimetable} />
           {onJump && (
-            <SecondaryButton label="Open Teacher-subject mapping ›" onPress={() => onJump("lms", "teacher-subject-mapping")} />
+            <SecondaryButton label={tr(uiLang, "Open Teacher-subject mapping →")} onPress={() => onJump("lms", "teacher-subject-mapping")} />
           )}
         </>
       )}
-      <PrimaryButton label={loading ? "Working…" : "Generate timetable"} disabled={loading || Boolean(perms && !perms.canCreate && !perms.canEdit)} onPress={() => (!perms || perms.canCreate || perms.canEdit) && generate()} />
+      <PrimaryButton label={loading ? tr(uiLang, "Generating schedules...") : tr(uiLang, "Generate timetable")} disabled={loading || Boolean(perms && !perms.canCreate && !perms.canEdit)} onPress={() => (!perms || perms.canCreate || perms.canEdit) && generate()} />
       <Text style={styles.sectionTitle}>Generated schedule</Text>
       {loading && !timetable ? <Text style={styles.bodyText}>Loading timetable…</Text> : timetable ? (
         <View style={styles.panel}><Text style={styles.recordDetail}>Academic year: {timetable.academicYear || academicYear}</Text><Text selectable style={styles.jsonText}>{JSON.stringify(timetable, null, 2)}</Text></View>
