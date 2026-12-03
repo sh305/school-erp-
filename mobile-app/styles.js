@@ -180,6 +180,8 @@ const styles = StyleSheet.create({
   passwordBoxRow: { flexDirection: "row", alignItems: "center", gap: 10, marginVertical: 10 },
   passwordValueBox: { flex: 1, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 8, borderWidth: 1, borderColor: "#dce5de", backgroundColor: "#f9fbf9" },
   passwordValueText: { fontSize: 15, fontWeight: "700", color: "#19342d" },
+  wizardHeaderRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10, marginBottom: 6 },
+  buttonDisabled: { opacity: 0.55 },
 });
 
 export default styles;

@@ -51,6 +51,8 @@ import {
   X,
 } from "lucide-react";
 import { erpModuleByLabel, erpModuleCards, getErpNavigation, getRbacModuleMenus } from "./erpModules.js";
+import { SetupWizardModal } from "./SetupWizard.jsx";
+import { uiText } from "./uiLabels.js";
 
 const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const ERP_TOKEN_KEY = "school-erp-access-token";
@@ -335,6 +337,7 @@ function buildDynamicOptions(erpContext, currentValues = {}) {
     houseName: erpContext.hostelHouses || [],
     hostelName: erpContext.hostelHouses || [],
     routeName: erpContext.transportRoutes || [],
+    studentName: (erpContext.students || []).map((student) => student.fullName).filter(Boolean),
   };
   if (erpContext.departments?.length) options.department = erpContext.departments;
   if (erpContext.designations?.length) options.designation = erpContext.designations;
@@ -463,6 +466,16 @@ function App() {
   const [publicSetup, setPublicSetup] = useState(null);
   const [myPermissions, setMyPermissions] = useState(null);
   const [initialScreenLabel, setInitialScreenLabel] = useState("");
+  const [uiLang, setUiLang] = useState(() => window.localStorage.getItem("school-erp-ui-lang") || "English");
+  const [showWizard, setShowWizard] = useState(false);
+
+  function toggleUiLang() {
+    setUiLang((current) => {
+      const next = current === "Hindi" ? "English" : "Hindi";
+      window.localStorage.setItem("school-erp-ui-lang", next);
+      return next;
+    });
+  }
 
   async function refreshPublicSetup() {
     try {
@@ -511,8 +524,27 @@ function App() {
     } else {
       setErpContext(null);
       setMyPermissions(null);
+      setShowWizard(false);
     }
   }, [erpAuthenticated]);
+
+  useEffect(() => {
+    const serverLang = erpContext?.systemPreferences?.language;
+    if (!window.localStorage.getItem("school-erp-ui-lang") && (serverLang === "English" || serverLang === "Hindi")) {
+      setUiLang(serverLang);
+    }
+  }, [erpContext?.systemPreferences?.language]);
+
+  useEffect(() => {
+    if (!erpAuthenticated || !erpContext || view !== "erp-modules") return;
+    const isAdminSetupRole = account?.role === "SuperAdmin" || account?.role === "Principal";
+    if (!isAdminSetupRole) return;
+    const c = erpContext.checklist || {};
+    const setupIncomplete = !(c.hasProfile && c.hasBranch && c.hasSession && c.hasClasses);
+    if (setupIncomplete && !window.sessionStorage.getItem("school-erp-wizard-dismissed")) {
+      setShowWizard(true);
+    }
+  }, [erpAuthenticated, erpContext, account?.role, view]);
 
   function changeBranch(branchCode) {
     const next = branchCode || "ALL";
@@ -574,18 +606,49 @@ function App() {
       onWebsite={() => setView("public")}
     />
   ) : view === "erp-modules" && erpAuthenticated ? (
-    <ModuleLauncher
-      account={account}
-      erpContext={erpContext}
-      myPermissions={myPermissions}
-      activeBranch={activeBranch}
-      onChangeBranch={changeBranch}
-      onSelect={(moduleId, screenLabel = "") => {
-        setInitialScreenLabel(screenLabel);
-        setView(`erp:${moduleId}`);
-      }}
-      onLogout={logout}
-    />
+    <>
+      <ModuleLauncher
+        account={account}
+        erpContext={erpContext}
+        myPermissions={myPermissions}
+        activeBranch={activeBranch}
+        uiLang={uiLang}
+        onToggleLang={toggleUiLang}
+        onOpenWizard={() => setShowWizard(true)}
+        onContextChanged={refreshErpContext}
+        onChangeBranch={changeBranch}
+        onSelect={(moduleId, screenLabel = "") => {
+          setInitialScreenLabel(screenLabel);
+          setView(`erp:${moduleId}`);
+        }}
+        onLogout={logout}
+      />
+      {showWizard && (
+        <SetupWizardModal
+          apiFetch={apiFetch}
+          readApiResponse={readApiResponse}
+          apiBaseUrl={API_BASE_URL}
+          erpContext={erpContext}
+          uiLang={uiLang}
+          onRefreshContext={refreshErpContext}
+          onCompleted={() => {
+            window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
+            setShowWizard(false);
+            refreshErpContext();
+          }}
+          onSkip={() => {
+            window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
+            setShowWizard(false);
+          }}
+          onOpenStaff={() => {
+            window.sessionStorage.setItem("school-erp-wizard-dismissed", "1");
+            setShowWizard(false);
+            setInitialScreenLabel("Staff & teachers");
+            setView("erp:hrms");
+          }}
+        />
+      )}
+    </>
   ) : view.startsWith("erp:") && erpAuthenticated ? (
     <ErpWorkspace
       moduleId={view.slice(4)}
@@ -594,8 +657,15 @@ function App() {
       erpContext={erpContext}
       myPermissions={myPermissions}
       activeBranch={activeBranch}
+      uiLang={uiLang}
+      onToggleLang={toggleUiLang}
+      onOpenWizard={() => setShowWizard(true)}
       onChangeBranch={changeBranch}
       onContextChanged={refreshErpContext}
+      onNavigateScreen={(moduleId, screenLabel = "") => {
+        setInitialScreenLabel(screenLabel);
+        setView(`erp:${moduleId}`);
+      }}
       onOpenVerifyTeachers={() => {
         setInitialScreenLabel("Verify teachers");
         setView("erp:hrms");
@@ -694,13 +764,28 @@ function ErpLoginPage({ onLogin, onWebsite, publicSetup, expectedRole = "Adminis
   );
 }
 
-function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onChangeBranch, onSelect, onLogout }) {
-  const [showAddons, setShowAddons] = useState(true);
+function ModuleLauncher({
+  account,
+  erpContext,
+  myPermissions,
+  activeBranch,
+  uiLang = "English",
+  onToggleLang,
+  onOpenWizard,
+  onContextChanged,
+  onChangeBranch,
+  onSelect,
+  onLogout,
+}) {
+  const [showAddons, setShowAddons] = useState(false);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoNotice, setDemoNotice] = useState("");
   const schoolName = erpContext?.school?.name || "";
   const sessionLabel = erpContext?.activeSession || "";
   const branches = erpContext?.branches || [];
   const checklist = erpContext?.checklist || {};
   const canReviewApprovals = canViewErpMenu(myPermissions, account?.role, "hrms-verify-teachers");
+  const canRunWizard = account?.role === "SuperAdmin" || account?.role === "Principal" || canAccessErpModuleCard("setup", myPermissions, account?.role);
   const steps = [
     { done: checklist.hasProfile && checklist.hasBranch, label: "1. School profile & branches", moduleId: "setup", screen: "Branches / campuses" },
     { done: checklist.hasSession && checklist.hasClasses, label: "2. Academic year & classes", moduleId: "setup", screen: "Classes & sections" },
@@ -711,11 +796,85 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
   const visibleCards = (showAddons ? erpModuleCards : erpModuleCards.filter((card) => !card.optional))
     .filter((card) => !card.disabled && canAccessErpModuleCard(card.id, myPermissions, account?.role));
 
+  async function handleDemoData(action) {
+    if (demoBusy) return;
+    setDemoBusy(true);
+    setDemoNotice("");
+    try {
+      const response = await apiFetch("/api/setup/demo-data", {
+        method: action === "clear" ? "DELETE" : "POST",
+      });
+      const result = await readApiResponse(response);
+      setDemoNotice(result?.message || (action === "clear" ? "Sample demo data cleared." : "Sample demo data loaded."));
+      if (onContextChanged) onContextChanged();
+    } catch (err) {
+      setDemoNotice(err.message || "Could not update sample demo data.");
+    } finally {
+      setDemoBusy(false);
+    }
+  }
+
+  const roleShortcuts = [];
+  if (canRunWizard) {
+    roleShortcuts.push({
+      key: "wizard",
+      label: uiLang === "Hindi" ? "4-चरण सेटअप विज़ार्ड खोलें" : "Guided Setup Wizard",
+      sub: uiLang === "Hindi" ? "5 मिनट में स्कूल सेट करें" : "Configure school in 4 steps",
+      icon: Sparkles,
+      onClick: onOpenWizard,
+    });
+  }
+  if (account?.role === "Principal" || canReviewApprovals) {
+    roleShortcuts.push({
+      key: "approvals",
+      label: uiLang === "Hindi" ? `पेंडिंग अप्रूवल (${erpContext?.pendingApprovalsCount || 0})` : `Verify Teachers (${erpContext?.pendingApprovalsCount || 0})`,
+      sub: "Approve or review accounts",
+      icon: ShieldCheck,
+      onClick: () => onSelect("hrms", "Verify teachers"),
+    });
+  }
+  if (account?.role === "Accountant" || canAccessErpModuleCard("finance", myPermissions, account?.role)) {
+    if (account?.role === "Accountant" || account?.role === "Principal" || account?.role === "SuperAdmin") {
+      roleShortcuts.push({
+        key: "fees",
+        label: uiLang === "Hindi" ? "फीस जमा करें" : "Collect Fee / Receipts",
+        sub: "Quick billing & receipts",
+        icon: CreditCard,
+        onClick: () => onSelect("finance", "Fee collection & receipts"),
+      });
+    }
+  }
+  if (account?.role === "Teacher" || account?.role === "Principal" || account?.role === "SuperAdmin") {
+    if (canAccessErpModuleCard("lms", myPermissions, account?.role)) {
+      roleShortcuts.push({
+        key: "timetable",
+        label: uiLang === "Hindi" ? "टाइमटेबल और होमवर्क" : "Class Timetable & Homework",
+        sub: "Daily class schedule",
+        icon: CalendarDays,
+        onClick: () => onSelect("lms", account?.role === "Teacher" ? "Homework & assignments" : "Auto timetable builder"),
+      });
+    }
+  }
+  if (account?.role === "SuperAdmin") {
+    roleShortcuts.push({
+      key: "permissions",
+      label: uiLang === "Hindi" ? "यूज़र अनुमतियाँ (Permissions)" : "User Menu Permissions",
+      sub: "1-click access presets",
+      icon: KeyRound,
+      onClick: () => onSelect("user-management", "Menu permissions"),
+    });
+  }
+
   return (
     <main className="erp-gateway module-launcher">
       <header className="gateway-header">
         <Brand schoolName={schoolName} logoUrl={erpContext?.school?.logoUrl} />
         <div className="launcher-header-actions">
+          {onToggleLang && (
+            <button type="button" className="filter-button" onClick={onToggleLang} title="Switch interface language">
+              {uiLang === "Hindi" ? "EN / हिं ✓" : "EN / हिं"}
+            </button>
+          )}
           <label className="branch-switcher-pill" aria-label="Active branch">
             <Building2 size={14} />
             <select value={activeBranch} onChange={(event) => onChangeBranch(event.target.value)}>
@@ -732,8 +891,8 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
       </header>
       <section className="module-launcher-content">
         <p className="eyebrow">{(schoolName || "School ERP").toUpperCase()} · {sessionLabel || "Configure Academic Year in School Setup"}</p>
-        <h1>Choose a module to get started.</h1>
-        <p className="welcome-subtitle">Simple, step-by-step modules designed for single or multi-branch schools.</p>
+        <h1>{uiText(uiLang, "chooseModuleTitle")}</h1>
+        <p className="welcome-subtitle">{uiText(uiLang, "chooseModuleSub")}</p>
         {canReviewApprovals && erpContext?.pendingApprovalsCount > 0 && (
           <button
             type="button"
@@ -748,15 +907,60 @@ function ModuleLauncher({ account, erpContext, myPermissions, activeBranch, onCh
             <ArrowRight size={16} />
           </button>
         )}
+        {roleShortcuts.length > 0 && (
+          <div className="role-shortcuts-card">
+            <div className="quick-start-head">
+              <div>
+                <strong>{uiText(uiLang, "roleQuickHeading")} ({account?.role || "Staff"})</strong>
+                <small>{uiLang === "Hindi" ? "आपके रोल के मुख्य काम एक क्लिक में।" : "Most used everyday actions for your role."}</small>
+              </div>
+              {account?.role === "SuperAdmin" && (
+                <div className="role-demo-actions">
+                  {!erpContext?.hasDemoData ? (
+                    <button type="button" className="filter-button" disabled={demoBusy} onClick={() => handleDemoData("load")}>
+                      <Sparkles size={14} /> {demoBusy ? "Loading demo..." : "Load Sample Demo Data"}
+                    </button>
+                  ) : (
+                    <button type="button" className="filter-button" disabled={demoBusy} onClick={() => handleDemoData("clear")}>
+                      <Trash2 size={14} /> {demoBusy ? "Clearing..." : "Clear Demo Data"}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {demoNotice && <p className="demo-inline-note">{demoNotice}</p>}
+            <div className="role-shortcut-grid">
+              {roleShortcuts.map((shortcut) => {
+                const SIcon = shortcut.icon;
+                return (
+                  <button key={shortcut.key} type="button" className="role-shortcut-pill" onClick={shortcut.onClick}>
+                    <SIcon size={15} />
+                    <span>
+                      <strong>{shortcut.label}</strong>
+                      <small>{shortcut.sub}</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="quick-start-card">
           <div className="quick-start-head">
             <div>
-              <strong>Quick start guide ({completedSteps}/{steps.length} ready)</strong>
-              <small>Follow these 4 steps once to set up any new school or branch.</small>
+              <strong>{uiText(uiLang, "quickStartTitle")} ({completedSteps}/{steps.length} ready)</strong>
+              <small>{uiText(uiLang, "quickStartSub")}</small>
             </div>
-            <button type="button" className="filter-button" onClick={() => setShowAddons((current) => !current)}>
-              {showAddons ? "Hide optional add-ons" : "Show optional add-ons (Transport, Library, Hostel)"}
-            </button>
+            <div className="quick-start-head-actions">
+              {canRunWizard && (
+                <button type="button" className="filter-button" onClick={onOpenWizard}>
+                  <Sparkles size={14} /> {uiText(uiLang, "wizardTitle")}
+                </button>
+              )}
+              <button type="button" className="filter-button" onClick={() => setShowAddons((current) => !current)}>
+                {showAddons ? "Hide extra tools" : "Show extra tools (Transport, Library, Hostel)"}
+              </button>
+            </div>
           </div>
           <div className="quick-start-steps">
             {steps.map((step) => {
@@ -1155,8 +1359,12 @@ function ErpWorkspace({
   erpContext,
   myPermissions,
   activeBranch,
+  uiLang = "English",
+  onToggleLang,
+  onOpenWizard,
   onChangeBranch,
   onContextChanged,
+  onNavigateScreen,
   onOpenVerifyTeachers,
   onSelectModule,
   onLogout,
@@ -1252,6 +1460,16 @@ function ErpWorkspace({
             <strong>{active === "Dashboard" ? "Overview" : active}</strong>
           </div>
           <div className="top-actions">
+            {onToggleLang && (
+              <button type="button" className="filter-button" onClick={onToggleLang} title="Switch interface language">
+                {uiLang === "Hindi" ? "EN / हिं ✓" : "EN / हिं"}
+              </button>
+            )}
+            {moduleId === "setup" && onOpenWizard && (
+              <button type="button" className="filter-button" onClick={onOpenWizard}>
+                <Sparkles size={14} /> Setup Wizard
+              </button>
+            )}
             {canReviewApprovals && erpContext?.pendingApprovalsCount > 0 && (
               <button
                 type="button"
@@ -1289,7 +1507,9 @@ function ErpWorkspace({
               erpContext={erpContext}
               activeBranch={activeBranch}
               dynamicOptions={dynamicOptions}
+              uiLang={uiLang}
               onContextChanged={onContextChanged}
+              onNavigateScreen={onNavigateScreen}
             />
           )}
           <footer className="app-footer"><span>© {new Date().getFullYear()} {schoolName || "School ERP"}</span><span>{module?.label} · {activeBranch === "ALL" ? "All branches" : activeBranch} <Sparkles size={13} /></span></footer>
@@ -1363,7 +1583,7 @@ function StudentTable({ students: rows, compact = false }) {
   );
 }
 
-function ModulePage({ title, moduleId, account, myPermissions, erpContext, activeBranch, dynamicOptions, onContextChanged }) {
+function ModulePage({ title, moduleId, account, myPermissions, erpContext, activeBranch, dynamicOptions, uiLang = "English", onContextChanged, onNavigateScreen }) {
   const module = erpModuleByLabel[title];
   const perms = getScreenPermissions(myPermissions, account?.role, module?.id || "");
   if (!module) {
@@ -1372,16 +1592,27 @@ function ModulePage({ title, moduleId, account, myPermissions, erpContext, activ
   if (!perms.canView) {
     return <div className="panel module-error">Access restricted: you do not have permission to view <strong>{module.label}</strong>.</div>;
   }
+  const readOnlyScreen = perms && !perms.canCreate && !perms.canEdit && !perms.canDelete
+    && !["hrms-geofence", "hrms-attendance-history", "security-audit-logs"].includes(module.id);
+  const viewOnlyBanner = readOnlyScreen ? (
+    <div className="view-only-banner" role="status">
+      <Eye size={16} />
+      <div>
+        <strong>{uiText(uiLang, "viewOnlyBannerTitle")}</strong>
+        <span>{uiText(uiLang, "viewOnlyBannerBody")}</span>
+      </div>
+    </div>
+  ) : null;
   if (moduleId === "setup") {
-    return <SetupPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+    return <>{viewOnlyBanner}<SetupPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} onNavigateScreen={onNavigateScreen} /></>;
   }
   if (moduleId === "user-management" && module.id === "role-menu-permissions") return <RolePermissionsPage />;
   if (moduleId === "user-management" && module.id === "security-audit-logs") return <AuditLogsPage module={module} perms={perms} />;
   if (module.id === "employees") {
-    return <StaffProfilesPage activeBranch={activeBranch} branches={erpContext?.branches || []} erpContext={erpContext} perms={perms} onContextChanged={onContextChanged} />;
+    return <>{viewOnlyBanner}<StaffProfilesPage activeBranch={activeBranch} branches={erpContext?.branches || []} erpContext={erpContext} perms={perms} onContextChanged={onContextChanged} /></>;
   }
   if (module.id === "hrms-verify-teachers") {
-    return <VerifyTeachersPage perms={perms} onContextChanged={onContextChanged} />;
+    return <>{viewOnlyBanner}<VerifyTeachersPage perms={perms} onContextChanged={onContextChanged} /></>;
   }
   if (module.id === "hrms-geofence") {
     return <GeofenceMapPage erpContext={erpContext} activeBranch={activeBranch} />;
@@ -1390,19 +1621,19 @@ function ModulePage({ title, moduleId, account, myPermissions, erpContext, activ
     return <StaffAttendanceHistoryPage activeBranch={activeBranch} />;
   }
   if (module.id === "recorded-lessons") {
-    return <RecordedLessonsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} />;
+    return <>{viewOnlyBanner}<RecordedLessonsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} /></>;
   }
-  if (module.id === "auto-timetable-generation") return <AutomaticTimetablePage perms={perms} erpContext={erpContext} />;
+  if (module.id === "auto-timetable-generation") return <>{viewOnlyBanner}<AutomaticTimetablePage perms={perms} erpContext={erpContext} onNavigateScreen={onNavigateScreen} /></>;
   if (moduleId === "user-management" && module.id === "roles-permissions") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
+    return <>{viewOnlyBanner}<div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Built-in demo role: Super Admin (SUPER_ADM)</strong><span>This reserved role is locked. Custom roles are saved as configuration records.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} onNavigateScreen={onNavigateScreen} /></>;
   }
   if (moduleId === "user-management" && module.id === "user-accounts") {
-    return <StaffProfilesPage mode="user" activeBranch={activeBranch} branches={erpContext?.branches || []} erpContext={erpContext} perms={perms} onContextChanged={onContextChanged} />;
+    return <>{viewOnlyBanner}<StaffProfilesPage mode="user" activeBranch={activeBranch} branches={erpContext?.branches || []} erpContext={erpContext} perms={perms} onContextChanged={onContextChanged} /></>;
   }
   if (moduleId === "user-management" && module.id === "user-branch-access") {
-    return <><div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} /></>;
+    return <>{viewOnlyBanner}<div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Multi-branch access mapping</strong><span>Define which branches each staff user can view or transfer students across.</span></div></div><ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} onNavigateScreen={onNavigateScreen} /></>;
   }
-  return <ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} />;
+  return <>{viewOnlyBanner}<ModuleRecordsPage module={module} perms={perms} activeBranch={activeBranch} erpContext={erpContext} dynamicOptions={dynamicOptions} onContextChanged={onContextChanged} onNavigateScreen={onNavigateScreen} /></>;
 }
 
 function resolveFieldOptions(field, dynamicOptions) {
@@ -1412,7 +1643,7 @@ function resolveFieldOptions(field, dynamicOptions) {
   return field.options;
 }
 
-function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged }) {
+function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged, onNavigateScreen }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -1459,6 +1690,10 @@ function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, on
     }
     if (erpContext?.activeSession && Object.hasOwn(defaults, "academicYear")) {
       defaults.academicYear = erpContext.activeSession;
+    }
+    if (module.id === "fee-collection" && Object.hasOwn(defaults, "receiptNumber")) {
+      const feePrefix = (erpContext?.systemPreferences?.feeReceiptPrefix || "REC-").trim();
+      defaults.receiptNumber = `${feePrefix}${new Date().getFullYear()}-${String(records.length + 1).padStart(3, "0")}`;
     }
     setFormValues(defaults);
     setError("");
@@ -1578,7 +1813,7 @@ function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, on
       {formOpen && (editingId ? perms.canEdit : perms.canCreate) && (
         <form className="panel erp-record-form setup-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE CONFIGURATION" : "NEW CONFIGURATION"}</p><h2>{editingId ? `Edit ${module.label.toLowerCase()}` : module.label}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
-          <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="setup-form-grid">{module.fields.map((field) => <SetupField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} onNavigateScreen={onNavigateScreen} />)}</div>
           {module.fields.some((field) => field.type === "file") && <p className="setup-file-note">Uploaded school logo is stored securely in MongoDB GridFS.</p>}
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms.canEdit : !perms.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : "Save configuration"}</button></div>
@@ -1601,7 +1836,7 @@ function SetupPage({ module, perms, activeBranch, erpContext, dynamicOptions, on
   );
 }
 
-function SetupField({ field, optionsOverride, value, onChange }) {
+function SetupField({ field, optionsOverride, value, onChange, onNavigateScreen }) {
   const options = optionsOverride ?? field.options;
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
@@ -1646,7 +1881,17 @@ function SetupField({ field, optionsOverride, value, onChange }) {
       : field.multiple
         ? "Choose one or more"
         : "Select or type";
-    return <label className="setup-field">{field.label}<Autocomplete multiple={Boolean(field.multiple)} freeSolo options={options} noOptionsText={field.setupDriven ? "Not configured in School Setup yet" : "No options"} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} onInputChange={(_, nextValue, reason) => { if (reason === "input" && !field.multiple) onChange(nextValue); }} renderInput={(params) => <TextField {...params} size="small" placeholder={placeholder} />} /></label>;
+    return (
+      <label className="setup-field">
+        {field.label}
+        <Autocomplete multiple={Boolean(field.multiple)} freeSolo options={options} noOptionsText={field.setupDriven ? "Not configured in School Setup yet" : "No options"} value={selected} onChange={(_, nextValue) => onChange(field.multiple ? nextValue.join(", ") : nextValue ?? "")} onInputChange={(_, nextValue, reason) => { if (reason === "input" && !field.multiple) onChange(nextValue); }} renderInput={(params) => <TextField {...params} size="small" placeholder={placeholder} />} />
+        {field.setupDriven && !options.length && onNavigateScreen && (
+          <button type="button" className="setup-jump-link" onClick={() => onNavigateScreen("setup", "")}>
+            Go to School Setup →
+          </button>
+        )}
+      </label>
+    );
   }
   if (field.type === "textarea") {
     return <label className="setup-field setup-field-wide">{field.label}<textarea required={field.required} value={value ?? ""} onChange={(event) => onChange(event.target.value)} /></label>;
@@ -1661,6 +1906,7 @@ function RolePermissionsPage() {
   const [dirtyMenuIds, setDirtyMenuIds] = useState(() => new Set());
   const [selectedUserId, setSelectedUserId] = useState("");
   const [selectedModuleId, setSelectedModuleId] = useState("all");
+  const [menuSearch, setMenuSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -1747,7 +1993,18 @@ function RolePermissionsPage() {
     { id: "all", label: "All modules" },
     ...modules.map((entry) => ({ id: entry.id, label: entry.label })),
   ];
-  const visibleModules = selectedModuleId === "all" ? modules : modules.filter((entry) => entry.id === selectedModuleId);
+  const visibleModules = (selectedModuleId === "all" ? modules : modules.filter((entry) => entry.id === selectedModuleId))
+    .map((entry) => {
+      const q = menuSearch.trim().toLowerCase();
+      if (!q) return entry;
+      return {
+        ...entry,
+        items: entry.items.filter((menu) =>
+          menu.label.toLowerCase().includes(q) || entry.label.toLowerCase().includes(q),
+        ),
+      };
+    })
+    .filter((entry) => entry.items.length > 0);
   const allVisibleMenuItems = visibleModules.flatMap((entry) => entry.items.map((menu) => ({ ...menu, moduleId: entry.id, moduleName: entry.label })));
   const formatUserNameOnly = (entry) => entry.displayName || entry.name || entry.username;
 
@@ -1771,7 +2028,13 @@ function RolePermissionsPage() {
       for (const menu of itemsToUpdate) {
         next[menu.id] = Object.fromEntries(actions.map(([key]) => [
           key,
-          mode === "all" ? true : mode === "view" ? key === "canView" : false,
+          mode === "all"
+            ? true
+            : mode === "staff"
+              ? ["canView", "canCreate", "canEdit"].includes(key)
+              : mode === "view"
+                ? key === "canView"
+                : false,
         ]));
       }
       return next;
@@ -1855,7 +2118,7 @@ function RolePermissionsPage() {
   return (
     <>
       <div className="page-title-row">
-        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · RBAC</p><h1>Role Menu Permissions</h1><p className="welcome-subtitle">Select any approved user and grant or restrict view, create, edit, delete, export, and approve permissions per menu.</p></div>
+        <div><p className="eyebrow">USER & ACCESS MANAGEMENT · RBAC</p><h1>User Menu Permissions</h1><p className="welcome-subtitle">Select any approved user, search menus, and apply 1-click presets or fine-tune View / Create / Edit / Delete / Export / Approve access.</p></div>
         <button className="button button-primary" onClick={saveMatrix} disabled={saving || loading || !selectedUser || !dirtyMenuIds.size}><Check size={15} />{saving ? "Saving matrix..." : "Save permission matrix"}</button>
       </div>
       <div className="module-insight rbac-notice"><div className="module-insight-icon"><ShieldCheck size={18} /></div><div><strong>Live user menu permissions active</strong><span>Only users approved by the Principal appear below. Selecting a user loads their saved or assigned role permissions across menus.</span></div></div>
@@ -1897,11 +2160,30 @@ function RolePermissionsPage() {
             renderInput={(params) => <TextField {...params} size="small" placeholder="Filter by module" />}
           />
         </label>
+        <label>
+          Search menu name
+          <input
+            type="text"
+            value={menuSearch}
+            onChange={(event) => setMenuSearch(event.target.value)}
+            placeholder="e.g., Fee, Attendance, Library..."
+          />
+        </label>
       </section>
       {error && <div className="module-error" role="alert">{error}</div>}
       {notice && <div className="setup-success" role="status"><Check size={15} />{notice}</div>}
       <div className="panel table-panel rbac-matrix-panel">
-        <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div><div className="table-actions"><button type="button" className="filter-button" onClick={setVisibleViewOnly} disabled={!selectedUser || !allVisibleMenuItems.length}>Select all view only</button><button type="button" className="filter-button danger-action" onClick={clearVisibleMenus} disabled={!selectedUser || !allVisibleMenuItems.length}>Remove module access</button><button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button></div></div>
+        <div className="table-toolbar">
+          <div className="table-tabs"><button className="table-tab-active">Menu access matrix <span>{allVisibleMenuItems.length}</span></button></div>
+          <div className="table-actions rbac-preset-actions">
+            <span className="rbac-preset-label">Quick presets:</span>
+            <button type="button" className="filter-button" onClick={() => setMenusMode(allVisibleMenuItems, "all")} disabled={!selectedUser || !allVisibleMenuItems.length}>Full Access</button>
+            <button type="button" className="filter-button" onClick={() => setMenusMode(allVisibleMenuItems, "staff")} disabled={!selectedUser || !allVisibleMenuItems.length}>Staff (View+Add+Edit)</button>
+            <button type="button" className="filter-button" onClick={setVisibleViewOnly} disabled={!selectedUser || !allVisibleMenuItems.length}>View Only</button>
+            <button type="button" className="filter-button danger-action" onClick={clearVisibleMenus} disabled={!selectedUser || !allVisibleMenuItems.length}>No Access</button>
+            <button type="button" className="filter-button" onClick={loadData}><RefreshCw size={14} /> Refresh</button>
+          </div>
+        </div>
         <div className="table-scroll"><table><thead><tr><th>MODULE / MENU NAME</th>{actions.map(([, label]) => <th className="rbac-action-heading" key={label}>{label.toUpperCase()}</th>)}</tr></thead><tbody>
           {visibleModules.map((module) => (
             <Fragment key={module.id}>
@@ -2041,7 +2323,7 @@ async function readApiResponse(response) {
   return payload;
 }
 
-function ErpField({ field, optionsOverride, value, onChange }) {
+function ErpField({ field, optionsOverride, value, onChange, onNavigateScreen }) {
   const updateValue = (nextValue) => onChange(nextValue ?? "");
   const options = optionsOverride ?? field.options;
   const placeholder = field.setupDriven && !options?.length
@@ -2087,11 +2369,16 @@ function ErpField({ field, optionsOverride, value, onChange }) {
           onChange={(event) => updateValue(event.target.value)}
         />
       )}
+      {field.setupDriven && !options?.length && onNavigateScreen && (
+        <button type="button" className="setup-jump-link" onClick={() => onNavigateScreen("setup", "")}>
+          Go to School Setup →
+        </button>
+      )}
     </label>
   );
 }
 
-function AutomaticTimetablePage({ perms, erpContext }) {
+function AutomaticTimetablePage({ perms, erpContext, onNavigateScreen }) {
   const configuredSessions = erpContext?.sessions || [];
   const defaultSession = erpContext?.activeSession || configuredSessions[0] || "";
   const [academicYear, setAcademicYear] = useState(defaultSession);
@@ -2179,7 +2466,16 @@ function AutomaticTimetablePage({ perms, erpContext }) {
     <>
       <div className="page-title-row"><div><p className="eyebrow">ACADEMICS & LMS · TIMETABLE BUILDER</p><h1>Automatic timetable generation</h1><p className="welcome-subtitle">Build class schedules from subject-teacher mappings, availability, and fixed school times.</p></div></div>
       <div className="module-insight"><div className="module-insight-icon"><Clock3 size={18} /></div><div><strong>School schedule: Monday–Saturday · 5 periods · 45 minutes</strong><span>Lunch break is fixed at 12:45–13:00. Start time defaults to 09:00 and can be changed below.</span></div></div>
-      {error && <div className="module-error" role="alert">{error}</div>}
+      {error && (
+        <div className="module-error module-error-with-action" role="alert">
+          <span>{error}</span>
+          {onNavigateScreen && (
+            <button type="button" className="button button-outline verify-row-btn" onClick={() => onNavigateScreen("lms", "Teacher-subject mapping")}>
+              Open Teacher-subject mapping →
+            </button>
+          )}
+        </div>
+      )}
       <form className="panel erp-record-form" onSubmit={generateTimetable}>
         <div className="panel-heading"><div><p className="eyebrow">GENERATION SETTINGS</p><h2>School week & period times</h2></div><span className="badge badge-green"><i /> Teacher conflicts prevented</span></div>
         <div className="erp-form-grid timetable-settings-grid">
@@ -2213,7 +2509,7 @@ function AutomaticTimetablePage({ perms, erpContext }) {
   );
 }
 
-function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged }) {
+function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOptions, onContextChanged, onNavigateScreen }) {
   const [records, setRecords] = useState([]);
   const [formValues, setFormValues] = useState({});
   const [editingId, setEditingId] = useState("");
@@ -2225,6 +2521,69 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [student360, setStudent360] = useState(null);
+  const [student360Loading, setStudent360Loading] = useState(false);
+  const [student360Data, setStudent360Data] = useState({ fees: [], library: [], transport: [], hostel: [] });
+
+  async function openStudent360(record) {
+    setStudent360(record);
+    setStudent360Loading(true);
+    setStudent360Data({ fees: [], library: [], transport: [], hostel: [] });
+    const name = (record.fields.fullName || record.title || "").trim().toLowerCase();
+    const num = (record.fields.studentNumber || "").trim().toLowerCase();
+    const matchesStudent = (item) => {
+      const hay = `${item.title || ""} ${Object.values(item.fields || {}).join(" ")}`.toLowerCase();
+      return (name && hay.includes(name)) || (num && hay.includes(num));
+    };
+    try {
+      const [fees, library, transport, hostel] = await Promise.all([
+        apiFetch("/api/erp/fee-collection/records").then(readApiResponse).catch(() => []),
+        apiFetch("/api/erp/library-issue/records").then(readApiResponse).catch(() => []),
+        apiFetch("/api/erp/transport-student-allocation/records").then(readApiResponse).catch(() => []),
+        apiFetch("/api/erp/hostel-allotment/records").then(readApiResponse).catch(() => []),
+      ]);
+      setStudent360Data({
+        fees: (Array.isArray(fees) ? fees : []).filter(matchesStudent),
+        library: (Array.isArray(library) ? library : []).filter(matchesStudent),
+        transport: (Array.isArray(transport) ? transport : []).filter(matchesStudent),
+        hostel: (Array.isArray(hostel) ? hostel : []).filter(matchesStudent),
+      });
+    } finally {
+      setStudent360Loading(false);
+    }
+  }
+
+  function handleFieldChange(fieldName, value) {
+    setFormValues((current) => {
+      const next = { ...current, [fieldName]: value };
+      if (module.id === "fee-collection" && (fieldName === "studentName" || fieldName === "grade")) {
+        let targetGrade = next.grade || "";
+        if (fieldName === "studentName" && erpContext?.students?.length) {
+          const matchedStudent = erpContext.students.find(
+            (s) => s.fullName?.toLowerCase() === String(value || "").trim().toLowerCase(),
+          );
+          if (matchedStudent) {
+            if (matchedStudent.grade) {
+              targetGrade = matchedStudent.grade;
+              next.grade = matchedStudent.grade;
+            }
+            if (matchedStudent.branch && Object.hasOwn(next, "branch")) {
+              next.branch = matchedStudent.branch;
+            }
+          }
+        }
+        if (targetGrade && erpContext?.feePlans?.length && (!current.amountPaid || fieldName === "studentName" || fieldName === "grade")) {
+          const matchedPlan = erpContext.feePlans.find(
+            (p) => p.grade?.toLowerCase() === targetGrade.trim().toLowerCase(),
+          ) || erpContext.feePlans[0];
+          if (matchedPlan?.amount) {
+            next.amountPaid = String(matchedPlan.amount);
+          }
+        }
+      }
+      return next;
+    });
+  }
 
   async function loadRecords() {
     setLoading(true);
@@ -2260,6 +2619,10 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
     }
     if (erpContext?.activeSession && Object.hasOwn(defaults, "academicYear")) {
       defaults.academicYear = erpContext.activeSession;
+    }
+    if (module.id === "fee-collection" && Object.hasOwn(defaults, "receiptNumber")) {
+      const feePrefix = (erpContext?.systemPreferences?.feeReceiptPrefix || "REC-").trim();
+      defaults.receiptNumber = `${feePrefix}${new Date().getFullYear()}-${String(records.length + 1).padStart(3, "0")}`;
     }
     setFormValues(defaults);
     setError("");
@@ -2453,7 +2816,7 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
       {formOpen && (editingId ? perms?.canEdit : perms?.canCreate) && (
         <form className="panel erp-record-form" onSubmit={saveRecord}>
           <div className="panel-heading"><div><p className="eyebrow">{editingId ? "UPDATE RECORD" : "NEW RECORD"}</p><h2>{editingId ? `Edit ${recordNoun}` : `Add ${recordNoun}`}</h2></div><button type="button" className="icon-button" onClick={() => setFormOpen(false)} aria-label="Close form"><X size={18} /></button></div>
-          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => setFormValues((current) => ({ ...current, [field.name]: value }))} />)}</div>
+          <div className="erp-form-grid">{module.fields.map((field) => <ErpField key={field.name} field={field} optionsOverride={resolveFieldOptions(field, buildDynamicOptions(erpContext, formValues) ?? dynamicOptions)} value={formValues[field.name]} onChange={(value) => handleFieldChange(field.name, value)} onNavigateScreen={onNavigateScreen} />)}</div>
           {error && <div className="form-error" role="alert">{error}</div>}
           <div className="record-form-actions"><button type="button" className="button button-outline" onClick={() => setFormOpen(false)}>Cancel</button><button className="button button-primary" disabled={saving || (editingId ? !perms?.canEdit : !perms?.canCreate)}>{saving ? "Saving..." : editingId ? "Save changes" : `Create ${recordNoun}`}</button></div>
         </form>
@@ -2461,12 +2824,55 @@ function ModuleRecordsPage({ module, perms, activeBranch, erpContext, dynamicOpt
       <div className="panel table-panel">
         <div className="table-toolbar"><div className="table-tabs"><button className="table-tab-active">All records <span>{visibleRecords.length}</span></button></div><div className="table-actions"><label className="search-field"><Search size={15} /><input placeholder={`Search ${module.label.toLowerCase()}...`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /></label><label className="table-page-size">Rows<select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={5}>5</option><option value={10}>10</option><option value={20}>20</option><option value={50}>50</option></select></label><button className="filter-button" onClick={loadRecords}><RefreshCw size={14} /> Refresh</button></div></div>
         <div className="table-scroll"><table><thead><tr>{columns.map((field) => <th key={field.name}>{field.label.toUpperCase()}</th>)}<th>UPDATED</th><th /></tr></thead><tbody>
-          {pagedRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? <strong className="record-title">{record.fields[field.name] || record.title}</strong> : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions">{module.id === "enquiry-inbox" && record.fields.status !== "Completed" && <button type="button" className="button button-outline verify-row-btn" disabled={!perms?.canCreate} title={!perms?.canCreate ? "View only — Create permission required" : "Enroll to Student Directory"} onClick={() => convertEnquiryToStudent(record)}>Enroll</button>}<button type="button" className="row-more" disabled={!perms?.canEdit} title={!perms?.canEdit ? "View only — Edit permission required" : `Edit ${record.title}`} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms?.canDelete} title={!perms?.canDelete ? "View only — Delete permission required" : `Delete ${record.title}`} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div></td></tr>)}
+          {pagedRecords.map((record) => <tr key={record.id}>{columns.map((field, index) => <td key={field.name}>{index === 0 ? (module.id === "student-directory" ? <button type="button" className="student-360-trigger" onClick={() => openStudent360(record)}><strong className="record-title">{record.fields[field.name] || record.title}</strong></button> : <strong className="record-title">{record.fields[field.name] || record.title}</strong>) : record.fields[field.name] || "—"}</td>)}<td className="id-cell">{record.updatedAtUtc ? new Date(record.updatedAtUtc).toLocaleDateString() : "—"}</td><td><div className="record-row-actions">{module.id === "student-directory" && <button type="button" className="row-more" title="View 360° student summary" onClick={() => openStudent360(record)} aria-label={`View 360° summary for ${record.title}`}><Eye size={15} /></button>}{module.id === "enquiry-inbox" && record.fields.status !== "Completed" && <button type="button" className="button button-outline verify-row-btn" disabled={!perms?.canCreate} title={!perms?.canCreate ? "View only — Create permission required" : "Enroll to Student Directory"} onClick={() => convertEnquiryToStudent(record)}>Enroll</button>}<button type="button" className="row-more" disabled={!perms?.canEdit} title={!perms?.canEdit ? "View only — Edit permission required" : `Edit ${record.title}`} onClick={() => startEdit(record)} aria-label={`Edit ${record.title}`}><Pencil size={15} /></button><button type="button" className="row-more danger-action" disabled={!perms?.canDelete} title={!perms?.canDelete ? "View only — Delete permission required" : `Delete ${record.title}`} onClick={() => deleteRecord(record)} aria-label={`Delete ${record.title}`}><Trash2 size={15} /></button></div></td></tr>)}
           {!loading && !visibleRecords.length && <tr><td className="empty-row" colSpan={columns.length + 2}>{records.length ? "No records match your search." : "No records yet. Add the first one to get started."}</td></tr>}
           {loading && <tr><td className="empty-row" colSpan={columns.length + 2}>Loading records from MongoDB Atlas…</td></tr>}
         </tbody></table></div>
         <TablePaginationBar totalCount={visibleRecords.length} shownCount={pagedRecords.length} page={currentPage} pageSize={pageSize} onPageChange={setPage} />
       </div>
+      {student360 && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true">
+          <div className="panel student-360-modal">
+            <div className="panel-heading">
+              <div>
+                <p className="eyebrow">STUDENT 360° PROFILE</p>
+                <h2>{student360.fields.fullName || student360.title}</h2>
+                <small>{student360.fields.studentNumber || "—"} · {student360.fields.grade || "—"} {student360.fields.section ? `(${student360.fields.section})` : ""} · {student360.fields.branch || "Main"}</small>
+              </div>
+              <button type="button" className="icon-button" onClick={() => setStudent360(null)} aria-label="Close student 360"><X size={18} /></button>
+            </div>
+            <div className="student-360-grid">
+              <div className="student-360-card">
+                <strong>Guardian & Contact</strong>
+                <span>Guardian: {student360.fields.guardian || "—"}</span>
+                <span>Phone: {student360.fields.phone || "—"}</span>
+                <span>Status: {student360.fields.status || "Active"}</span>
+              </div>
+              <div className="student-360-card">
+                <strong>Fee Receipts ({student360Data.fees.length})</strong>
+                {student360Loading ? <span>Loading...</span> : student360Data.fees.length ? student360Data.fees.slice(0, 4).map((f) => (
+                  <span key={f.id}>{f.fields.receiptNumber || f.title}: {f.fields.amountPaid || "—"} ({f.fields.paymentMode || "Fee"})</span>
+                )) : <span>No receipts found yet.</span>}
+              </div>
+              <div className="student-360-card">
+                <strong>Library Books ({student360Data.library.length})</strong>
+                {student360Loading ? <span>Loading...</span> : student360Data.library.length ? student360Data.library.slice(0, 4).map((l) => (
+                  <span key={l.id}>{l.fields.bookTitle || l.title} · {l.fields.status || "Issued"}</span>
+                )) : <span>No library issues found.</span>}
+              </div>
+              <div className="student-360-card">
+                <strong>Transport & Hostel ({student360Data.transport.length + student360Data.hostel.length})</strong>
+                {student360Loading ? <span>Loading...</span> : (student360Data.transport.length + student360Data.hostel.length) ? (
+                  <>
+                    {student360Data.transport.map((t) => <span key={t.id}>Bus: {t.fields.routeName || t.title} ({t.fields.stopName || "Stop"})</span>)}
+                    {student360Data.hostel.map((h) => <span key={h.id}>Hostel: {h.fields.hostelName || h.title} (Room {h.fields.roomNumber || "—"})</span>)}
+                  </>
+                ) : <span>No transport or hostel allocation.</span>}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

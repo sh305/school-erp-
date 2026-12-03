@@ -7,6 +7,7 @@ const setupDrivenFields = new Set([
   "classTeacher",
   "employeeName",
   "manager",
+  "studentName",
   "branch",
   "defaultBranch",
   "allowedBranches",

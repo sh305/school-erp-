@@ -277,7 +277,36 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         .Distinct(StringComparer.OrdinalIgnoreCase)
         .ToList();
 
-    var studentCount = matchingRecords.Count(r => r.ModuleId == "student-directory");
+    var studentRecords = matchingRecords.Where(r => r.ModuleId == "student-directory").ToList();
+    var students = studentRecords
+        .Select(r => new
+        {
+            fullName = ReadErpField(r, "fullName") is { Length: > 0 } sn ? sn : r.Title,
+            grade = ReadErpField(r, "grade"),
+            section = ReadErpField(r, "section"),
+            studentNumber = ReadErpField(r, "studentNumber"),
+            guardian = ReadErpField(r, "guardian"),
+            phone = ReadErpField(r, "phone")
+        })
+        .Where(s => !string.IsNullOrWhiteSpace(s.fullName))
+        .Take(500)
+        .ToList();
+
+    var feePlans = matchingRecords
+        .Where(r => r.ModuleId == "fee-structures")
+        .Select(r => new
+        {
+            feeType = ReadErpField(r, "feeType") is { Length: > 0 } ft ? ft : r.Title,
+            applicableClasses = ReadErpField(r, "applicableClasses"),
+            amount = ReadErpField(r, "amount")
+        })
+        .ToList();
+
+    var hasDemoData = await records.CountDocumentsAsync(
+        Builders<ErpRecord>.Filter.Eq("fields.isDemoData", "true"),
+        cancellationToken: cancellationToken) > 0;
+
+    var studentCount = studentRecords.Count;
     var pendingApprovalsCount = await HrmsService.CountActivePendingApprovalsAsync(database, cancellationToken);
 
     return Results.Ok(new
@@ -303,9 +332,12 @@ app.MapGet("/api/erp/context", async (ClaimsPrincipal user, IMongoDatabase datab
         designations,
         roles = customRoles,
         feeHeads,
+        feePlans,
+        students,
         hostelHouses,
         transportRoutes,
         holidays,
+        hasDemoData,
         systemPreferences = new
         {
             language = prefsRecord is not null ? ReadErpField(prefsRecord, "systemLanguage") : "",
@@ -740,6 +772,157 @@ app.MapGet("/api/setup/files/{fileId}", async (
         return Results.NotFound();
     }
 }).AllowAnonymous();
+
+app.MapPost("/api/setup/demo-data", async (ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
+{
+    if (!user.IsInRole("SuperAdmin"))
+    {
+        return Results.Forbid();
+    }
+
+    var collection = database.GetCollection<ErpRecord>("erpRecords");
+    var existingDemo = await collection.CountDocumentsAsync(
+        Builders<ErpRecord>.Filter.Eq("fields.isDemoData", "true"),
+        cancellationToken: cancellationToken);
+    if (existingDemo > 0)
+    {
+        return Results.Ok(new { message = "Sample school demo data is already loaded.", insertedCount = 0 });
+    }
+
+    var now = DateTime.UtcNow;
+    ErpRecord MakeDemo(string moduleId, string branchCode, string title, string status, Dictionary<string, string> fields)
+    {
+        fields["isDemoData"] = "true";
+        return new ErpRecord
+        {
+            ModuleId = moduleId,
+            BranchCode = branchCode,
+            Title = title,
+            Status = status,
+            Fields = fields,
+            CreatedAtUtc = now,
+            UpdatedAtUtc = now
+        };
+    }
+
+    var demoRecords = new List<ErpRecord>
+    {
+        MakeDemo("setup-organization-profile", "", "Demo Sunrise Public School", "Active", new()
+        {
+            ["trustName"] = "Sunrise Public School (Demo)",
+            ["registrationNumber"] = "REG-DEMO-2026",
+            ["headOfficeEmail"] = "office@sunriseschool.edu.in",
+            ["headOfficePhone"] = "+91 11 4567 8900",
+            ["headOfficeAddress"] = "Sector 12, Model Town, New Delhi",
+            ["websiteUrl"] = "https://sunriseschool.edu.in"
+        }),
+        MakeDemo("setup-branch-master", "", "Main Campus", "Active", new()
+        {
+            ["branchName"] = "Main Campus",
+            ["branchCode"] = "MAIN-01",
+            ["board"] = "CBSE",
+            ["principalName"] = "Dr. Meera Nair",
+            ["branchAddress"] = "Sector 12, New Delhi",
+            ["branchStatus"] = "true"
+        }),
+        MakeDemo("setup-academic-session", "", "2025-26", "Active", new()
+        {
+            ["sessionTitle"] = "2025-26",
+            ["sessionCode"] = "AY25-26",
+            ["sessionStartDate"] = "2025-04-01",
+            ["sessionEndDate"] = "2026-03-31",
+            ["activeSession"] = "true"
+        }),
+        MakeDemo("setup-classes-sections", "MAIN-01", "Grade 1", "Active", new()
+        {
+            ["className"] = "Grade 1", ["promotionOrder"] = "1", ["sections"] = "A, B", ["sectionCapacity"] = "35", ["branch"] = "MAIN-01 (Main Campus)"
+        }),
+        MakeDemo("setup-classes-sections", "MAIN-01", "Grade 5", "Active", new()
+        {
+            ["className"] = "Grade 5", ["promotionOrder"] = "5", ["sections"] = "A, B", ["sectionCapacity"] = "35", ["branch"] = "MAIN-01 (Main Campus)"
+        }),
+        MakeDemo("setup-classes-sections", "MAIN-01", "Grade 8", "Active", new()
+        {
+            ["className"] = "Grade 8", ["promotionOrder"] = "8", ["sections"] = "A, B, C", ["sectionCapacity"] = "40", ["branch"] = "MAIN-01 (Main Campus)"
+        }),
+        MakeDemo("setup-subjects-streams", "", "Mathematics", "Active", new()
+        {
+            ["subjectName"] = "Mathematics", ["subjectCode"] = "MATH-01", ["subjectType"] = "Theory", ["subjectCategory"] = "Core", ["includeInGpa"] = "true"
+        }),
+        MakeDemo("setup-subjects-streams", "", "Science", "Active", new()
+        {
+            ["subjectName"] = "Science", ["subjectCode"] = "SCI-02", ["subjectType"] = "Theory + Practical", ["subjectCategory"] = "Core", ["includeInGpa"] = "true"
+        }),
+        MakeDemo("setup-subjects-streams", "", "English", "Active", new()
+        {
+            ["subjectName"] = "English", ["subjectCode"] = "ENG-03", ["subjectType"] = "Theory", ["subjectCategory"] = "Core", ["includeInGpa"] = "true"
+        }),
+        MakeDemo("setup-system-preferences", "", "School Defaults", "Active", new()
+        {
+            ["systemLanguage"] = "English", ["currency"] = "INR (₹)", ["dateFormat"] = "DD-MM-YYYY",
+            ["attendanceMode"] = "Daily once (Morning)", ["weeklyOffDays"] = "Sunday", ["admissionPrefix"] = "SPS-", ["feeReceiptPrefix"] = "REC-"
+        }),
+        MakeDemo("departments-designations", "MAIN-01", "Academics · Senior Teacher", "Active", new()
+        {
+            ["departmentName"] = "Academics", ["designationName"] = "Senior Teacher"
+        }),
+        MakeDemo("enquiry-inbox", "MAIN-01", "Aarav Sharma", "Pending", new()
+        {
+            ["studentName"] = "Aarav Sharma", ["parentName"] = "Rajeev Sharma", ["phone"] = "+91 98110 22334", ["email"] = "rajeev@example.com", ["grade"] = "Grade 8", ["status"] = "Pending"
+        }),
+        MakeDemo("student-directory", "MAIN-01", "Diya Kapoor", "Active", new()
+        {
+            ["studentNumber"] = "SPS-2026-101", ["fullName"] = "Diya Kapoor", ["grade"] = "Grade 8", ["section"] = "A", ["guardian"] = "Neha Kapoor", ["phone"] = "+91 98765 11223", ["status"] = "Active"
+        }),
+        MakeDemo("student-directory", "MAIN-01", "Rohan Verma", "Active", new()
+        {
+            ["studentNumber"] = "SPS-2026-102", ["fullName"] = "Rohan Verma", ["grade"] = "Grade 1", ["section"] = "A", ["guardian"] = "Suresh Verma", ["phone"] = "+91 99100 44556", ["status"] = "Active"
+        }),
+        MakeDemo("fee-structures", "MAIN-01", "Monthly Tuition Fee", "Active", new()
+        {
+            ["feeType"] = "Monthly Tuition Fee", ["applicableClasses"] = "Grade 8", ["amount"] = "4500", ["frequency"] = "Monthly", ["academicYear"] = "2025-26"
+        }),
+        MakeDemo("fee-collection", "MAIN-01", "SPS-2026-101 · Diya Kapoor", "Completed", new()
+        {
+            ["receiptNumber"] = "REC-2026-001", ["studentName"] = "Diya Kapoor", ["grade"] = "Grade 8", ["amountPaid"] = "4500", ["paymentMethod"] = "UPI / Online", ["status"] = "Completed"
+        }),
+        MakeDemo("notices", "MAIN-01", "Parent-Teacher Meeting Next Saturday", "Active", new()
+        {
+            ["title"] = "Parent-Teacher Meeting Next Saturday", ["audience"] = "Parents", ["publishDate"] = now.ToString("yyyy-MM-dd"), ["status"] = "Active"
+        }),
+        MakeDemo("library-catalogue", "MAIN-01", "NCERT Mathematics Class 8", "Active", new()
+        {
+            ["bookTitle"] = "NCERT Mathematics Class 8", ["author"] = "NCERT", ["isbn"] = "978-8174508140", ["category"] = "Mathematics", ["copies"] = "25"
+        }),
+        MakeDemo("transport-routes", "MAIN-01", "Route R1 · Model Town Loop", "Active", new()
+        {
+            ["routeName"] = "Route R1 · Model Town Loop", ["routeCode"] = "R1", ["stops"] = "Gate 1, Sector 12, School Campus", ["monthlyFee"] = "1800"
+        }),
+        MakeDemo("hostel-house-master", "MAIN-01", "Tagore House", "Active", new()
+        {
+            ["houseName"] = "Tagore House", ["hostelType"] = "Boys", ["warden"] = "Ramesh Tiwari", ["capacity"] = "60"
+        })
+    };
+
+    await collection.InsertManyAsync(demoRecords, cancellationToken: cancellationToken);
+    await SecurityAuditLogger.WriteAsync(database, user.Identity?.Name ?? "SuperAdmin", "Demo Data", "Loaded", $"Seeded {demoRecords.Count} sample demo records.", "ALL", cancellationToken);
+    return Results.Ok(new { message = $"Loaded {demoRecords.Count} sample school records for presentation.", insertedCount = demoRecords.Count });
+});
+
+app.MapDelete("/api/setup/demo-data", async (ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
+{
+    if (!user.IsInRole("SuperAdmin"))
+    {
+        return Results.Forbid();
+    }
+
+    var collection = database.GetCollection<ErpRecord>("erpRecords");
+    var result = await collection.DeleteManyAsync(
+        Builders<ErpRecord>.Filter.Eq("fields.isDemoData", "true"),
+        cancellationToken);
+    await SecurityAuditLogger.WriteAsync(database, user.Identity?.Name ?? "SuperAdmin", "Demo Data", "Cleared", $"Removed {result.DeletedCount} sample demo records.", "ALL", cancellationToken);
+    return Results.Ok(new { message = $"Cleared {result.DeletedCount} demo records cleanly.", deletedCount = result.DeletedCount });
+});
 
 app.MapGet("/api/students", async (string? search, ClaimsPrincipal user, IMongoDatabase database, CancellationToken cancellationToken) =>
 {
